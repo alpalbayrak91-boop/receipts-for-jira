@@ -2,8 +2,6 @@
 
 **Done means shown.**
 
-Demo video (4:28): https://youtu.be/dx_MkewancM
-
 ![The Done gate refusing a HOLD work item](docs/screenshots/done-blocked.png)
 
 People and AI coding agents move Jira work items to Done with comments like "tests pass", "fixed in PR" or "all acceptance criteria met". Nobody checks the evidence. Receipts for Jira matches every acceptance criterion and every completion claim to linked evidence, issues a hashed receipt, and can block the Done transition until the receipt says PASS.
