@@ -68,7 +68,7 @@ You need a Jira Cloud site where you are an admin. For the Rovo agent, the site 
 
 ```
 npm install
-npm test                 # 45 unit tests for the engine (node --test)
+npm test                 # 47 unit tests for the engine (node --test)
 forge lint
 forge deploy -e development
 forge install --site <site>.atlassian.net --product jira -e development

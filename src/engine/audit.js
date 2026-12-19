@@ -2,7 +2,7 @@
 // It checks that evidence EXISTS and is LINKED to each criterion.
 // It does not open links and cannot tell whether the evidence is correct.
 
-import { adfToText, extractAcceptanceCriteria, extractLinks, countMedia, segments, linksInText } from './adf.js';
+import { adfToText, extractAcceptanceCriteria, extractLinks, extractLinkLabels, countMedia, segments, linksInText } from './adf.js';
 
 export const ENGINE_VERSION = '1.0.0';
 
@@ -161,7 +161,7 @@ export function audit(snapshot) {
         if (!byRef && !byText) continue;
         pairedAny = true;
         const why = byRef ? `comment references ${c.id}` : 'comment text matches criterion';
-        for (const url of seg.links) addEvidence(c, { kind: 'link', ref: url, source: `comment ${cm.id}`, why });
+        for (const url of seg.links) addEvidence(c, { kind: 'link', ref: url, title: seg.labels[url] || '', source: `comment ${cm.id}`, why });
         if (seg.media > 0) addEvidence(c, { kind: 'media', ref: `${seg.media} file(s) in comment`, source: `comment ${cm.id}`, why });
       }
     }
@@ -170,12 +170,13 @@ export function audit(snapshot) {
       const whole = adfToText(cm.body);
       const refs = acRefs(whole);
       const links = extractLinks(cm.body);
+      const labels = extractLinkLabels(cm.body);
       const media = countMedia(cm.body);
       if (refs.size > 0 && (links.length > 0 || media > 0)) {
         for (const c of criteria) {
           if (!refs.has(c.n)) continue;
           const why = `comment references ${c.id}`;
-          for (const url of links) addEvidence(c, { kind: 'link', ref: url, source: `comment ${cm.id}`, why });
+          for (const url of links) addEvidence(c, { kind: 'link', ref: url, title: labels[url] || '', source: `comment ${cm.id}`, why });
           if (media > 0) addEvidence(c, { kind: 'media', ref: `${media} file(s) in comment`, source: `comment ${cm.id}`, why });
         }
       }
