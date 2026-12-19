@@ -6,6 +6,7 @@ import { kvs } from '@forge/kvs';
 import { audit } from './engine/audit.js';
 import { toSnapshot } from './engine/snapshot.js';
 import { buildReceipt, receiptStatus, gate } from './engine/receipt.js';
+import { createSamples, SAMPLE_LABEL } from './samples.js';
 
 export const PROPERTY_KEY = 'receipts-for-jira';
 const HISTORY_MAX = 50;
@@ -162,4 +163,60 @@ export function compact(result, receipt, status) {
     receipt: receipt ? { hash: receipt.receiptHash, verdict: receipt.verdict, generatedAt: receipt.generatedAt, status } : { status: 'none' },
     note: 'Receipts checks that evidence exists and is linked to each criterion. It does not open links or judge whether the evidence is correct.',
   };
+}
+
+// ---------- Sample work items (first-run helper) ----------
+
+async function send(r, method, body) {
+  const res = await api.asUser().requestJira(r, {
+    method,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Jira returned ${res.status}: ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : {};
+}
+
+/** The project of the work item the panel is open on. */
+export async function projectIdOf(issueKey, contextProjectId) {
+  if (contextProjectId && /^\d+$/.test(String(contextProjectId))) return String(contextProjectId);
+  const issue = await getJson('user', route`/rest/api/3/issue/${issueKey}?fields=project`);
+  return String(issue.fields.project.id);
+}
+
+/**
+ * Create the sample work items in the given project, as the requesting user.
+ * Every write is checked against that one project id before it is sent.
+ */
+export async function createSampleIssues(projectId) {
+  const pid = String(projectId);
+  const created = new Set();
+  const ops = {
+    issueTypes: async (id) => {
+      const out = await getJson('user', route`/rest/api/3/issue/createmeta/${id}/issuetypes?maxResults=50`);
+      return out.issueTypes || out.values || [];
+    },
+    findSamples: async (id) => {
+      const jql = `project = ${id} AND labels = "${SAMPLE_LABEL}" ORDER BY created ASC`;
+      const out = await getJson('user', route`/rest/api/3/search/jql?jql=${jql}&fields=summary&maxResults=50`);
+      return (out.issues || []).map((i) => ({ key: i.key, summary: i.fields && i.fields.summary }));
+    },
+    createIssue: async ({ fields }) => {
+      if (!fields || !fields.project || String(fields.project.id) !== pid) throw new Error('Refusing to create a work item outside this project.');
+      const out = await send(route`/rest/api/3/issue`, 'POST', { fields });
+      created.add(out.key);
+      return out;
+    },
+    addComment: async (key, body) => {
+      if (!created.has(key)) throw new Error('Refusing to comment on a work item this action did not create.');
+      return send(route`/rest/api/3/issue/${key}/comment`, 'POST', { body });
+    },
+    linkIssues: async ({ type, inwardKey, outwardKey }) => {
+      if (!created.has(inwardKey) || !created.has(outwardKey)) throw new Error('Refusing to link work items this action did not create.');
+      return send(route`/rest/api/3/issueLink`, 'POST', { type: { name: type }, inwardIssue: { key: inwardKey }, outwardIssue: { key: outwardKey } });
+    },
+  };
+  const store = { get: (k) => kvs.get(k), set: (k, v) => (v == null ? kvs.delete(k) : kvs.set(k, v)) };
+  return createSamples({ projectId: pid, ops, store });
 }

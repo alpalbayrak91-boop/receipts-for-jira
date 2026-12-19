@@ -6,18 +6,31 @@ Demo video (4:25, narrated with a synthetic voice): https://youtu.be/CfBudwxxjQk
 
 ![The Done gate refusing a HOLD work item](docs/screenshots/done-blocked.png)
 
-People and AI coding agents often move Jira work items to Done with comments like "tests pass", "fixed in PR" or "all acceptance criteria met", and the evidence behind them often goes unchecked. Receipts for Jira matches each acceptance criterion to linked evidence, checks common completion claims, issues a hashed receipt, and, once an admin adds its workflow rule, can block the Done transition until the receipt says PASS.
+People and AI coding agents often move Jira work items to Done with comments like "tests pass", "fixed in PR" or "all acceptance criteria met", and the evidence behind them often goes unchecked. To ship with confidence, each acceptance criterion needs to be connected to something you can open: a pull request, a CI run, a screenshot, a linked work item. Receipts for Jira matches each acceptance criterion to linked evidence, checks common completion claims, issues a hashed receipt, and, once an admin adds its workflow rule, can block the Done transition until the receipt says PASS.
 
 It is a Forge app for Jira with:
 
 | Part | Forge module | What it does |
 |---|---|---|
 | Audit engine | (plain JS, `src/engine`) | Deterministic audit. No AI model decides the verdict. |
-| Issue panel | `jira:issuePanel` (UI Kit) | Per-criterion table with evidence links, verdict, blockers, "Run audit", "Comment missing evidence", receipt history. |
+| Issue panel | `jira:issuePanel` (UI Kit) | Per-criterion table with evidence links, verdict, blockers, "Run audit", "Comment missing evidence", receipt history, and "Create sample work items" for a first try. |
 | Done gate | `jira:workflowValidator` | Refuses a transition unless the work item has a current, untampered PASS receipt. |
 | Receipts Auditor | `rovo:agent` + 3 `action` modules | Rovo agent that audits, explains HOLD reasons in plain words and, after the user confirms, posts the missing-evidence list as a comment. |
 | MCP server | `rovo:mcp` | Exposes `audit-issue` and `get-receipt` to external MCP clients (any MCP-compatible coding agent or IDE), so a coding agent can check before it claims a task is done. |
 | Agent skill | `skills/receipts-for-jira/SKILL.md` | Open-source skill file that tells third-party agents when and how to use the tools. |
+
+![Architecture: one deterministic engine behind the issue panel, the Done gate, the Rovo agent and the MCP tools](docs/architecture.png)
+
+## Try it in about a minute (no terminal)
+
+1. Install the app with the installation link (see `INSTALL_LINK.txt` or the Devpost page) on a Jira Cloud site where you are an admin, product Jira.
+2. Open any work item (create one if the project is empty). Click the apps icon next to the title (or "..." > Apps) and choose **Receipts**. The panel stays on that work item from then on.
+3. The work item has no acceptance criteria yet, so the panel offers **Create sample work items**. Click it. It creates four work items in this project, labelled `receipts-sample`, and lists their keys. Clicking it again creates nothing new.
+4. Open "Receipts sample: Make receipts searchable with JQL" and open the Receipts panel: **HOLD**, with one row per criterion and the reasons (a TODO, an unticked box, a claim with no link, an open blocker).
+5. Open "Receipts sample: Show the link text for evidence in the issue panel", open the panel and click **Run audit**: **PASS**, with a receipt hash and history.
+6. Optional: "Receipts sample: Block Done without a PASS receipt" shows the HOLD to PASS flow. Its description contains a two-line comment to paste; after you add it, the old receipt shows as **stale**, and **Run audit** gives PASS.
+
+The sample evidence links point to real pages in this repository (pull request #1, its CI runs, code and test permalinks).
 
 ## What the audit checks
 
@@ -39,6 +52,10 @@ For one work item, the engine reads the description, comments, attachments, remo
 
 Receipts checks that evidence **exists** and is **linked** to each criterion. It does not open links, run tests or judge whether the evidence is correct. A person or agent can still link the wrong thing; the receipt makes that visible and attributable instead of silent.
 
+### Where data goes
+
+The app runs on Forge with no external backend and makes no outbound HTTP calls. Receipts stay in Forge app storage, with a short summary in an issue property. Audit results leave Atlassian only through the MCP tools, and only after a site admin enables them and a user authorizes an MCP client with OAuth 2.1; the tools see only work items that user can see. See `PRIVACY.md`.
+
 ## Receipts
 
 A receipt is canonical JSON (sorted keys) with:
@@ -49,22 +66,22 @@ A receipt is canonical JSON (sorted keys) with:
 
 Receipts are stored in Forge app storage (users cannot edit it) and mirrored as the `receipts-for-jira` issue property. Statuses: `valid`, `stale` (content changed since the audit), `tampered` (hash mismatch), `none`. No account IDs or personal data are stored.
 
-## Install (judges and testers)
+## Full setup (judges and testers)
 
 You need a Jira Cloud site where you are an admin. For the Rovo agent, the site needs Rovo (Forge demo sites from `forge site provision` and paid plans have it; free developer sites do not).
 
 1. Open the installation link (see `INSTALL_LINK.txt` or the Devpost submission) and install on your site, product Jira.
-2. **Issue panel**: open any work item, click the apps icon next to the title (or "..." > Apps) and choose **Receipts**.
+2. **Issue panel**: open any work item, click the apps icon next to the title (or "..." > Apps) and choose **Receipts**. On a work item without acceptance criteria, **Create sample work items** sets up the demo data (see above).
 3. **Done gate** (manual step 1): in a company-managed project, open Project settings > Workflows > Edit workflow, select the transition into Done, add rule > Validate details > **Receipts PASS required** > Add, then Update workflow. Jira does not add workflow rules automatically when an app is installed. If you uninstall and reinstall the app, the rule shows as "Unavailable rule": delete it and add it again.
 4. **Rovo agent**: Ask Rovo > change agent > search **Receipts Auditor**.
 5. **MCP** (manual step 2): Atlassian Administration > Apps > Sites > your site > Connected apps > Receipts for Jira > Tools > Enable tools (external MCP access is off by default). Then add `https://mcp.atlassian.com/forge/50108e6f-ea2c-4009-be0b-21cac661310c` to an MCP client and sign in with OAuth. The production tools are named `audit-issue` and `get-receipt` (development builds add a `_development` suffix). Input: `issueKey`. `scripts/mcp-client-demo.mjs` is a minimal client built on the official MCP SDK.
-6. **Demo data**: `JIRA_SITE=https://<site>.atlassian.net JIRA_EMAIL=<you> JIRA_API_TOKEN=<token> node scripts/seed-demo.mjs <PROJECTKEY>` creates three work items (one PASS, one HOLD, one HOLD that you can turn into PASS with `--evidence <KEY>`). Their evidence links are real: pull request #1 of this repository, its CI runs, and permalinks to the code and tests.
+6. **Demo data from the command line** (optional; the panel button does the same): `JIRA_SITE=https://<site>.atlassian.net JIRA_EMAIL=<you> JIRA_API_TOKEN=<token> node scripts/seed-demo.mjs <PROJECTKEY>` creates three work items (one PASS, one HOLD, one HOLD that you can turn into PASS with `--evidence <KEY>`). Their evidence links are real: pull request #1 of this repository, its CI runs, and permalinks to the code and tests.
 
 ## Demo flow
 
 1. Open "Block Done without a PASS receipt". Its last comment says "All acceptance criteria met. Tests pass. Ready to close." The panel says **HOLD**: AC1 links to the code, AC2 and AC3 have no evidence, and the claim is unbacked.
 2. Try to move it to Done. Jira refuses: *"Receipts for Jira: Latest receipt is HOLD. AC2: no linked evidence ..."*.
-3. Add the evidence (`--evidence <KEY>` adds a screenshot link, the gate unit tests and the CI run). The live check passes, and the panel marks the recorded receipt **stale**.
+3. Add the evidence: paste the two-line comment from the sample's description (or run the seed script with `--evidence <KEY>`). The live check passes, and the panel marks the recorded receipt **stale**.
 4. Run the audit again: **PASS**, new receipt hash. The Done transition now goes through.
 5. On "Make receipts searchable with JQL", ask the Receipts Auditor in Rovo "Why is this work item on HOLD?" It explains each blocker; "Post the missing evidence list" writes it as a comment after you confirm.
 6. From an MCP client, call `audit-issue` and `get-receipt` with the same keys.
@@ -73,7 +90,7 @@ You need a Jira Cloud site where you are an admin. For the Rovo agent, the site 
 
 ```
 npm install
-npm test                 # 47 unit tests for the engine (node --test)
+npm test                 # 57 unit tests (engine and sample work items, node --test)
 forge lint
 forge deploy -e development
 forge install --site <site>.atlassian.net --product jira -e development
@@ -88,15 +105,17 @@ src/engine/audit.js      the audit rules and verdict
 src/engine/receipt.js    canonical JSON, SHA-256, stale/tamper checks, gate
 src/engine/snapshot.js   Jira REST v3 -> plain snapshot
 src/service.js           Jira REST + Forge storage
+src/samples.js           "Create sample work items": plan, project scope, idempotency
 src/index.js             resolver, Rovo actions / MCP tools, workflow validator
 src/frontend/index.jsx   issue panel (UI Kit)
 resources/agent/prompt.txt  Rovo agent prompt
 skills/receipts-for-jira/SKILL.md
 scripts/seed-demo.mjs, scripts/mcp-client-demo.mjs
-test/engine.test.js
+test/engine.test.js, test/samples.test.js
+docs/architecture.html   source of docs/architecture.png
 ```
 
-Permissions: `read:jira-work`, `write:jira-work` (issue property and the optional comment), `storage:app`. Reads run as the requesting user (`asUser`), so the app never shows a work item the user cannot see. The workflow validator runs as the app because Jira calls it without a user context.
+Permissions: `read:jira-work`, `write:jira-work` (the issue property, the optional comment and the optional sample work items), `storage:app`. All interactive reads (issue panel, Rovo actions, MCP tools) run as the requesting user (`asUser`), so the app never shows a work item the user cannot see, and sample work items are created as that user. The workflow validator runs as the app because Jira calls it without a user context. The issue property and the missing-evidence comment are written as the app (after a read as the user), so the app's own comment can be left out of the receipt hash.
 
 ## How this was built
 

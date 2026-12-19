@@ -1,0 +1,102 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Receipts for Jira architecture</title>
+<style>
+body{margin:0;width:1440px;height:900px;background:#fff;font-family:"DejaVu Sans",Arial,sans-serif;color:#172b4d}
+svg{display:block}
+.t{font-size:19px;font-weight:bold}
+.s{font-size:15px}
+.xs{font-size:13px;fill:#44546f}
+</style></head><body>
+<svg width="1440" height="900" viewBox="0 0 1440 900" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#44546f"/></marker>
+  </defs>
+  <text x="40" y="48" style="font-size:28px;font-weight:bold">Receipts for Jira: how the parts fit</text>
+  <text x="40" y="76" class="s" fill="#44546f">One deterministic engine decides the verdict. Every surface calls the same code; no AI model decides PASS or HOLD.</text>
+
+  <!-- Forge boundary -->
+  <rect x="30" y="100" width="1010" height="770" rx="14" fill="#f7f8f9" stroke="#8590a2" stroke-dasharray="8 6" stroke-width="2"/>
+  <text x="50" y="128" class="s" font-weight="bold" fill="#44546f">Atlassian Forge (your Jira site). No external backend, no outbound HTTP calls.</text>
+
+  <!-- Rovo agent -->
+  <rect x="60" y="150" width="440" height="150" rx="10" fill="#f3f0ff" stroke="#6e5dc6" stroke-width="2"/>
+  <text x="80" y="182" class="t">Rovo agent "Receipts Auditor"</text>
+  <text x="80" y="206" class="xs">rovo:agent + 3 action modules</text>
+  <text x="80" y="234" class="s">get-receipt (GET, read only)</text>
+  <text x="80" y="258" class="s">audit-issue (UPDATE, asks to confirm)</text>
+  <text x="80" y="282" class="s">post-missing-evidence (CREATE, asks to confirm)</text>
+
+  <!-- MCP module -->
+  <rect x="560" y="150" width="440" height="150" rx="10" fill="#e9f2ff" stroke="#1d7afc" stroke-width="2"/>
+  <text x="580" y="182" class="t">MCP tools</text>
+  <text x="580" y="206" class="xs">rovo:mcp module</text>
+  <text x="580" y="234" class="s">audit-issue, get-receipt</text>
+  <text x="580" y="258" class="s">same action functions as the agent</text>
+  <text x="580" y="282" class="xs">off until a site admin enables the tools</text>
+
+  <!-- Jira UI -->
+  <rect x="60" y="340" width="440" height="150" rx="10" fill="#dcfff1" stroke="#1f845a" stroke-width="2"/>
+  <text x="80" y="372" class="t">Issue panel</text>
+  <text x="80" y="396" class="xs">jira:issuePanel (UI Kit)</text>
+  <text x="80" y="424" class="s">Run audit, receipt history,</text>
+  <text x="80" y="448" class="s">Comment missing evidence,</text>
+  <text x="80" y="472" class="s">Create sample work items</text>
+
+  <rect x="560" y="340" width="440" height="150" rx="10" fill="#fff7d6" stroke="#b38600" stroke-width="2"/>
+  <text x="580" y="372" class="t">Done gate</text>
+  <text x="580" y="396" class="xs">jira:workflowValidator, added by an admin</text>
+  <text x="580" y="424" class="s">allows Done only with a current,</text>
+  <text x="580" y="448" class="s">untampered PASS receipt; otherwise</text>
+  <text x="580" y="472" class="s">lists what is missing</text>
+
+  <!-- Engine -->
+  <rect x="60" y="550" width="440" height="160" rx="10" fill="#ffffff" stroke="#172b4d" stroke-width="3"/>
+  <text x="80" y="584" class="t">Deterministic audit engine</text>
+  <text x="80" y="608" class="xs">src/engine: plain JavaScript, 57 unit tests in CI</text>
+  <text x="80" y="636" class="s">criteria -> evidence per criterion,</text>
+  <text x="80" y="660" class="s">open markers, unbacked claims, blockers</text>
+  <text x="80" y="690" class="s" font-weight="bold">verdict: PASS or HOLD</text>
+
+  <rect x="560" y="550" width="440" height="160" rx="10" fill="#ffffff" stroke="#172b4d" stroke-width="3"/>
+  <text x="580" y="584" class="t">Receipts</text>
+  <text x="580" y="608" class="xs">canonical JSON + SHA-256</text>
+  <text x="580" y="636" class="s">inputHash, prevHash (chain), receiptHash</text>
+  <text x="580" y="660" class="s">status: valid, stale, tampered, none</text>
+  <text x="580" y="690" class="s">stored in Forge app storage (KVS)</text>
+
+  <!-- Jira data -->
+  <rect x="60" y="760" width="940" height="90" rx="10" fill="#f1f2f4" stroke="#8590a2" stroke-width="2"/>
+  <text x="80" y="792" class="t">Jira work item data (REST API v3)</text>
+  <text x="80" y="820" class="s">description, comments, attachments, remote links, issue links, subtasks</text>
+  <text x="80" y="842" class="xs">read as the requesting user; the validator reads as the app. Summary mirrored to the issue property "receipts-for-jira".</text>
+
+  <!-- arrows inside -->
+  <polyline points="500,225 530,225 530,520 440,546" fill="none" stroke="#44546f" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="560" y1="225" x2="530" y2="225" stroke="#44546f" stroke-width="2"/>
+  <line x1="280" y1="490" x2="280" y2="545" stroke="#44546f" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="780" y1="490" x2="780" y2="545" stroke="#44546f" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="500" y1="630" x2="555" y2="630" stroke="#44546f" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="280" y1="755" x2="280" y2="715" stroke="#44546f" stroke-width="2" marker-end="url(#a)"/>
+  <text x="300" y="528" class="xs">one engine for every surface</text>
+
+  <!-- MCP boundary, outside Forge -->
+  <rect x="1090" y="150" width="320" height="150" rx="10" fill="#e9f2ff" stroke="#1d7afc" stroke-width="2"/>
+  <text x="1110" y="182" class="t">Atlassian MCP server</text>
+  <text x="1110" y="208" class="xs">mcp.atlassian.com/forge/&lt;app id&gt;</text>
+  <text x="1110" y="236" class="s">OAuth 2.1, user consent,</text>
+  <text x="1110" y="260" class="s">user's Jira permissions</text>
+
+  <rect x="1090" y="380" width="320" height="130" rx="10" fill="#ffffff" stroke="#44546f" stroke-width="2"/>
+  <text x="1110" y="412" class="t">External MCP client</text>
+  <text x="1110" y="440" class="s">coding agent or IDE,</text>
+  <text x="1110" y="464" class="s">guided by skills/SKILL.md</text>
+  <text x="1110" y="490" class="xs">checks before claiming "done"</text>
+
+  <line x1="1085" y1="225" x2="1005" y2="225" stroke="#1d7afc" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="1250" y1="375" x2="1250" y2="305" stroke="#1d7afc" stroke-width="2" marker-end="url(#a)"/>
+  <text x="1060" y="560" class="xs">MCP boundary: audit results leave Atlassian</text>
+  <text x="1060" y="578" class="xs">only through this path, after an admin enables</text>
+  <text x="1060" y="596" class="xs">the tools and a user authorizes a client.</text>
+  <line x1="1050" y1="140" x2="1050" y2="870" stroke="#1d7afc" stroke-width="2" stroke-dasharray="4 6"/>
+</svg>
+</body></html>

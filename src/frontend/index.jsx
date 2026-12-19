@@ -76,6 +76,18 @@ const App = () => {
   const [busy, setBusy] = useState('loading');
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [samples, setSamples] = useState(null);
+
+  const makeSamples = async () => {
+    setBusy('samples');
+    setError(null);
+    try {
+      setSamples(await invoke('createSamples'));
+    } catch (e) {
+      setError(String((e && e.message) || e));
+    }
+    setBusy(null);
+  };
 
   const call = async (name, label) => {
     setBusy(label);
@@ -170,6 +182,36 @@ const App = () => {
             {warnings.map((f, i) => (
               <Text key={i}>{f.message}</Text>
             ))}
+          </Stack>
+        </SectionMessage>
+      )}
+
+      {result.counts.criteria === 0 && !samples && (
+        <SectionMessage appearance="discovery" title="Trying Receipts for the first time?">
+          <Stack space="space.100">
+            <Text>Create four sample work items in this project: one that passes, one on HOLD, its open blocker, and one you can turn from HOLD into PASS. They are labelled receipts-sample. Nothing is created twice.</Text>
+            <Inline>
+              <Button isDisabled={!!busy} onClick={makeSamples}>
+                {busy === 'samples' ? 'Creating...' : 'Create sample work items'}
+              </Button>
+            </Inline>
+          </Stack>
+        </SectionMessage>
+      )}
+      {samples && (
+        <SectionMessage appearance={samples.created ? 'success' : 'information'} title={samples.created ? 'Sample work items created' : 'Sample work items'}>
+          <Stack space="space.050">
+            {samples.message && <Text>{samples.message}</Text>}
+            {(samples.items || []).map((i) => (
+              <Text key={i.key}>
+                <Link href={`/browse/${i.key}`}>{i.key}</Link> {i.summary}
+                {i.expect ? ` (expect ${i.expect})` : ''}
+              </Text>
+            ))}
+            {(samples.warnings || []).map((w, i) => (
+              <Text key={`w${i}`}>{w}</Text>
+            ))}
+            <Text>Open one, open the Receipts panel and click Run audit.</Text>
           </Stack>
         </SectionMessage>
       )}

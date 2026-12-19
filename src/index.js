@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import { runAudit, viewIssue, checkGate, postMissingEvidenceComment, resolveIssueKey, compact, getStoredReceipt, loadSnapshot } from './service.js';
+import { runAudit, viewIssue, checkGate, postMissingEvidenceComment, resolveIssueKey, compact, getStoredReceipt, loadSnapshot, projectIdOf, createSampleIssues } from './service.js';
 import { receiptStatus } from './engine/receipt.js';
 
 // ---------- Issue panel resolver ----------
@@ -19,6 +19,17 @@ resolver.define('runAudit', async ({ context }) => {
 resolver.define('postComment', async ({ context }) => {
   const key = context.extension.issue.key;
   return postMissingEvidenceComment(key, 'user');
+});
+
+// Creates sample work items in the project of the open work item only.
+// Takes no input: the project comes from the panel's own context.
+resolver.define('createSamples', async ({ context }) => {
+  const key = context.extension.issue.key;
+  const ctxProject = context.extension.project && context.extension.project.id;
+  const projectId = await projectIdOf(key, ctxProject);
+  const out = await createSampleIssues(projectId);
+  console.log(JSON.stringify({ event: 'create-samples', projectId, created: out.created, count: (out.items || []).length }));
+  return out;
 });
 
 export const resolverHandler = resolver.getDefinitions();
