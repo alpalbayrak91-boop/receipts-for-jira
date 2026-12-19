@@ -1,0 +1,102 @@
+# Receipts for Jira
+
+**Done means shown.**
+
+People and AI coding agents move Jira work items to Done with comments like "tests pass", "fixed in PR" or "all acceptance criteria met". Nobody checks the evidence. Receipts for Jira matches every acceptance criterion and every completion claim to linked evidence, issues a hashed receipt, and can block the Done transition until the receipt says PASS.
+
+It is a Forge app for Jira with:
+
+| Part | Forge module | What it does |
+|---|---|---|
+| Audit engine | (plain JS, `src/engine`) | Deterministic audit. No AI model decides the verdict. |
+| Issue panel | `jira:issuePanel` (UI Kit) | Per-criterion table with evidence links, verdict, blockers, "Run audit", "Comment missing evidence", receipt history. |
+| Done gate | `jira:workflowValidator` | Refuses a transition unless the work item has a current, untampered PASS receipt. |
+| Receipts Auditor | `rovo:agent` + 3 `action` modules | Rovo agent that audits, explains HOLD reasons in plain words and, after the user confirms, posts the missing-evidence list as a comment. |
+| MCP server | `rovo:mcp` | Exposes `audit-issue` and `get-receipt` to external MCP clients (any MCP-compatible coding agent or IDE), so coding agents check before they claim. |
+| Agent skill | `skills/receipts-for-jira/SKILL.md` | Open-source skill file that tells third-party agents when and how to use the tools. |
+
+## What the audit checks
+
+For one work item, the engine reads the description, comments, attachments, remote links, issue links and subtasks, then:
+
+1. **Finds the acceptance criteria**: list items or checkboxes under a heading (or bold line) called "Acceptance criteria", "Definition of Done" or "AC". They are numbered AC1, AC2, ...
+2. **Finds evidence for each criterion**:
+   - a link or file inside the criterion itself;
+   - a comment that names the criterion (`AC2: <link>`) or repeats its wording, and contains a link, smart card or file;
+   - a remote link (pull request, CI run) whose title names the criterion;
+   - an attachment whose file name names the criterion (`ac2-screenshot.png`);
+   - a linked work item named in the criterion, if that item is Done.
+3. **Flags open work**: TODO, FIXME, TBD, WIP, XXX, HACK, "later", "follow-up", "not yet", "temporary" in the description or human comments (struck-through text is ignored).
+4. **Checks claims**: comments that say "tests pass", "fixed in", "merged", "deployed", "all acceptance criteria met" and similar. A claim with no link of its own blocks while any criterion lacks evidence.
+5. **Checks dependencies**: open subtasks and open "is blocked by" / "depends on" links block; other open links are warnings.
+6. **Verdict**: PASS when nothing blocks, otherwise HOLD, with one line per reason.
+
+### What it does not check
+
+Receipts checks that evidence **exists** and is **linked** to each criterion. It does not open links, run tests or judge whether the evidence is correct. A person or agent can still link the wrong thing; the receipt makes that visible and attributable instead of silent.
+
+## Receipts
+
+A receipt is canonical JSON (sorted keys) with:
+- the verdict, the criteria and the evidence matched to each;
+- `inputHash`: SHA-256 of the audited content (description, human comments, attachments, remote links, linked items). The work item's own status and the app's own comments are excluded, so moving to Done does not invalidate the receipt, but any new comment, edit or link does;
+- `prevHash`: the hash of the previous receipt for that work item (a simple chain);
+- `receiptHash`: SHA-256 of all of the above.
+
+Receipts are stored in Forge app storage (users cannot edit it) and mirrored as the `receipts-for-jira` issue property. Statuses: `valid`, `stale` (content changed since the audit), `tampered` (hash mismatch), `none`. No account IDs or personal data are stored.
+
+## Install (judges and testers)
+
+You need a Jira Cloud site where you are an admin. For the Rovo agent, the site needs Rovo (Forge demo sites from `forge site provision` and paid plans have it; free developer sites do not).
+
+1. Open the installation link (see `INSTALL_LINK.txt` or the Devpost submission) and install on your site, product Jira.
+2. **Issue panel**: open any work item, click the apps icon next to the title (or "..." > Apps) and choose **Receipts**.
+3. **Done gate** (optional but recommended): in a company-managed project, open Project settings > Workflows > Edit workflow, select the transition into Done, add rule > Validate details > **Receipts PASS required** > Add, then Update workflow.
+4. **Rovo agent**: Ask Rovo > change agent > search **Receipts Auditor**.
+5. **MCP**: Atlassian Administration > Apps > Sites > your site > Connected apps > Receipts for Jira > Tools > Enable tools. Then add `https://mcp.atlassian.com/forge/50108e6f-ea2c-4009-be0b-21cac661310c` to an MCP client (OAuth sign-in). `scripts/mcp-client-demo.mjs` is a minimal client built on the official MCP SDK.
+6. **Demo data**: `JIRA_SITE=https://<site>.atlassian.net JIRA_EMAIL=<you> JIRA_API_TOKEN=<token> node scripts/seed-demo.mjs <PROJECTKEY>` creates three work items (one PASS, one HOLD, one HOLD that you can turn into PASS with `--evidence <KEY>`).
+
+## Demo flow
+
+1. Open the "Rate-limit login attempts" item. Its last comment says "All acceptance criteria met. Tests pass. Ready to close." The panel says **HOLD**: AC2 and AC3 have no evidence and the claim is unbacked.
+2. Try to move it to Done. Jira refuses: *"Receipts for Jira: Latest receipt is HOLD. AC2: no linked evidence ..."*.
+3. Ask the Receipts Auditor in Rovo "Is this work item really done?" It runs the audit and explains each blocker; "Post the missing evidence list" writes it as a comment after you confirm.
+4. Add the evidence (`AC2: <screenshot link>`, `AC3: <alert run link>`). The panel marks the old receipt **stale**.
+5. Run the audit again: **PASS**, new receipt hash. The Done transition now goes through.
+
+## Develop
+
+```
+npm install
+npm test                 # 45 unit tests for the engine (node --test)
+forge lint
+forge deploy -e development
+forge install --site <site>.atlassian.net --product jira -e development
+```
+
+Layout:
+
+```
+manifest.yml
+src/engine/adf.js        ADF parsing (criteria, links, media, segments)
+src/engine/audit.js      the audit rules and verdict
+src/engine/receipt.js    canonical JSON, SHA-256, stale/tamper checks, gate
+src/engine/snapshot.js   Jira REST v3 -> plain snapshot
+src/service.js           Jira REST + Forge storage
+src/index.js             resolver, Rovo actions / MCP tools, workflow validator
+src/frontend/index.jsx   issue panel (UI Kit)
+resources/agent/prompt.txt  Rovo agent prompt
+skills/receipts-for-jira/SKILL.md
+scripts/seed-demo.mjs, scripts/mcp-client-demo.mjs
+test/engine.test.js
+```
+
+Permissions: `read:jira-work`, `write:jira-work` (issue property and the optional comment), `storage:app`. Reads run as the requesting user (`asUser`), so the app never shows a work item the user cannot see. The workflow validator runs as the app because Jira calls it without a user context.
+
+## How this was built
+
+Built during the Codegeist 2026 submission period. The code was written with the help of AI coding assistants under the direction of the author, who chose the product, reviewed the design and is responsible for the result. The app itself uses no AI model to reach a verdict; the Rovo agent only explains the deterministic result.
+
+## License
+
+MIT

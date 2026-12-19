@@ -1,0 +1,121 @@
+app:
+  id: ari:cloud:ecosystem::app/50108e6f-ea2c-4009-be0b-21cac661310c
+  runtime:
+    name: nodejs22.x
+  rovo:
+    tag: receipts
+    description: Match Jira acceptance criteria to linked evidence and issue hashed receipts
+    keywords:
+      - acceptance-criteria
+      - evidence
+      - definition-of-done
+
+modules:
+  jira:issuePanel:
+    - key: receipts-panel
+      resource: panel
+      resolver:
+        function: resolver
+      render: native
+      title: Receipts
+      icon: resource:static;icon.svg
+
+  jira:workflowValidator:
+    - key: receipts-done-gate
+      name: Receipts PASS required
+      description: Allows the transition only when the work item has a current PASS
+        receipt from Receipts for Jira.
+      function: validator
+      projectTypes:
+        - company-managed
+        - team-managed
+
+  rovo:agent:
+    - key: receipts-auditor
+      name: Receipts Auditor
+      description: Checks that every acceptance criterion has linked evidence before
+        work is called done.
+      icon: resource:static;icon.svg
+      prompt: resource:agent;prompt.txt
+      conversationStarters:
+        - Is this work item really done?
+        - Why is this work item on HOLD?
+        - Post the missing evidence list on this work item
+      actions:
+        - audit-issue
+        - get-receipt
+        - post-missing-evidence
+
+  action:
+    - key: audit-issue
+      name: Audit issue
+      function: auditIssueFn
+      actionVerb: UPDATE
+      description: |
+        Audit a Jira work item: match each acceptance criterion to linked evidence, flag TODO/later
+        markers, unbacked "tests pass" claims and open blockers, record a hashed receipt. Returns PASS or HOLD.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira work item key, for example RCP-12.
+    - key: get-receipt
+      name: Get receipt
+      function: getReceiptFn
+      actionVerb: GET
+      description: |
+        Read the latest Receipts receipt for a Jira work item and report whether it is still current,
+        stale (the item changed after the audit) or missing.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira work item key, for example RCP-12.
+    - key: post-missing-evidence
+      name: Post missing evidence
+      function: postMissingFn
+      actionVerb: CREATE
+      description: |
+        Post a comment on a Jira work item listing the criteria without evidence and other blocking
+        findings from the Receipts audit. Use only when the user asks to post it.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira work item key, for example RCP-12.
+
+  rovo:mcp:
+    - key: receipts-mcp
+      name: Receipts for Jira
+      tools:
+        - audit-issue
+        - get-receipt
+
+  function:
+    - key: resolver
+      handler: index.resolverHandler
+    - key: validator
+      handler: index.validateDone
+    - key: auditIssueFn
+      handler: index.auditIssueAction
+    - key: getReceiptFn
+      handler: index.getReceiptAction
+    - key: postMissingFn
+      handler: index.postMissingEvidenceAction
+
+resources:
+  - key: panel
+    path: src/frontend/index.jsx
+  - key: static
+    path: resources
+  - key: agent
+    path: resources/agent
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
