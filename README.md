@@ -2,6 +2,10 @@
 
 **Done means shown.**
 
+Demo video (4:28): https://youtu.be/dx_MkewancM
+
+![The Done gate refusing a HOLD work item](docs/screenshots/done-blocked.png)
+
 People and AI coding agents move Jira work items to Done with comments like "tests pass", "fixed in PR" or "all acceptance criteria met". Nobody checks the evidence. Receipts for Jira matches every acceptance criterion and every completion claim to linked evidence, issues a hashed receipt, and can block the Done transition until the receipt says PASS.
 
 It is a Forge app for Jira with:
@@ -51,18 +55,19 @@ You need a Jira Cloud site where you are an admin. For the Rovo agent, the site 
 
 1. Open the installation link (see `INSTALL_LINK.txt` or the Devpost submission) and install on your site, product Jira.
 2. **Issue panel**: open any work item, click the apps icon next to the title (or "..." > Apps) and choose **Receipts**.
-3. **Done gate** (optional but recommended): in a company-managed project, open Project settings > Workflows > Edit workflow, select the transition into Done, add rule > Validate details > **Receipts PASS required** > Add, then Update workflow.
+3. **Done gate** (manual step 1): in a company-managed project, open Project settings > Workflows > Edit workflow, select the transition into Done, add rule > Validate details > **Receipts PASS required** > Add, then Update workflow. Jira does not add workflow rules automatically when an app is installed. If you uninstall and reinstall the app, the rule shows as "Unavailable rule": delete it and add it again.
 4. **Rovo agent**: Ask Rovo > change agent > search **Receipts Auditor**.
-5. **MCP**: Atlassian Administration > Apps > Sites > your site > Connected apps > Receipts for Jira > Tools > Enable tools. Then add `https://mcp.atlassian.com/forge/50108e6f-ea2c-4009-be0b-21cac661310c` to an MCP client (OAuth sign-in). `scripts/mcp-client-demo.mjs` is a minimal client built on the official MCP SDK.
-6. **Demo data**: `JIRA_SITE=https://<site>.atlassian.net JIRA_EMAIL=<you> JIRA_API_TOKEN=<token> node scripts/seed-demo.mjs <PROJECTKEY>` creates three work items (one PASS, one HOLD, one HOLD that you can turn into PASS with `--evidence <KEY>`).
+5. **MCP** (manual step 2): Atlassian Administration > Apps > Sites > your site > Connected apps > Receipts for Jira > Tools > Enable tools (external MCP access is off by default). Then add `https://mcp.atlassian.com/forge/50108e6f-ea2c-4009-be0b-21cac661310c` to an MCP client and sign in with OAuth. The production tools are named `audit-issue` and `get-receipt` (development builds add a `_development` suffix). Input: `issueKey`. `scripts/mcp-client-demo.mjs` is a minimal client built on the official MCP SDK.
+6. **Demo data**: `JIRA_SITE=https://<site>.atlassian.net JIRA_EMAIL=<you> JIRA_API_TOKEN=<token> node scripts/seed-demo.mjs <PROJECTKEY>` creates three work items (one PASS, one HOLD, one HOLD that you can turn into PASS with `--evidence <KEY>`). Their evidence links are real: pull request #1 of this repository, its CI runs, and permalinks to the code and tests.
 
 ## Demo flow
 
-1. Open the "Rate-limit login attempts" item. Its last comment says "All acceptance criteria met. Tests pass. Ready to close." The panel says **HOLD**: AC2 and AC3 have no evidence and the claim is unbacked.
+1. Open "Block Done without a PASS receipt". Its last comment says "All acceptance criteria met. Tests pass. Ready to close." The panel says **HOLD**: AC1 links to the code, AC2 and AC3 have no evidence, and the claim is unbacked.
 2. Try to move it to Done. Jira refuses: *"Receipts for Jira: Latest receipt is HOLD. AC2: no linked evidence ..."*.
-3. Ask the Receipts Auditor in Rovo "Is this work item really done?" It runs the audit and explains each blocker; "Post the missing evidence list" writes it as a comment after you confirm.
-4. Add the evidence (`AC2: <screenshot link>`, `AC3: <alert run link>`). The panel marks the old receipt **stale**.
-5. Run the audit again: **PASS**, new receipt hash. The Done transition now goes through.
+3. Add the evidence (`--evidence <KEY>` adds a screenshot link, the gate unit tests and the CI run). The live check passes, and the panel marks the recorded receipt **stale**.
+4. Run the audit again: **PASS**, new receipt hash. The Done transition now goes through.
+5. On "Make receipts searchable with JQL", ask the Receipts Auditor in Rovo "Why is this work item on HOLD?" It explains each blocker; "Post the missing evidence list" writes it as a comment after you confirm.
+6. From an MCP client, call `audit-issue` and `get-receipt` with the same keys.
 
 ## Develop
 
