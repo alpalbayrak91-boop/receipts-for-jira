@@ -64,6 +64,29 @@ export function extractLinks(node) {
   return [...new Set(out.filter((u) => /^https?:\/\//i.test(u)))];
 }
 
+/**
+ * Map each linked URL to the text the author wrote for it, e.g.
+ * "PR #12" for [PR #12](https://...). Bare URLs and smart cards have no label.
+ */
+export function extractLinkLabels(node) {
+  const labels = {};
+  const walk = (n) => {
+    if (n == null || typeof n !== 'object') return;
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (n.type === 'text' && !isStruck(n) && Array.isArray(n.marks)) {
+      for (const m of n.marks) {
+        if (m && m.type === 'link' && m.attrs && typeof m.attrs.href === 'string') {
+          const text = (n.text || '').trim();
+          if (text && text !== m.attrs.href && !(m.attrs.href in labels)) labels[m.attrs.href] = text;
+        }
+      }
+    }
+    if (Array.isArray(n.content)) n.content.forEach(walk);
+  };
+  walk(node);
+  return labels;
+}
+
 /** Count media nodes (inline attachments/screenshots). */
 export function countMedia(node) {
   let count = 0;
@@ -172,6 +195,7 @@ export function segments(doc) {
   return out.map((node) => ({
     text: adfToText(node).replace(/\s+/g, ' ').trim(),
     links: extractLinks(node),
+    labels: extractLinkLabels(node),
     media: countMedia(node),
   }));
 }

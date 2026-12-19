@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { audit, acRefs, findClaims, findMarkers, overlap, tokens } from '../src/engine/audit.js';
-import { extractAcceptanceCriteria, extractLinks, adfToText } from '../src/engine/adf.js';
+import { extractAcceptanceCriteria, extractLinks, extractLinkLabels, adfToText } from '../src/engine/adf.js';
 import { buildReceipt, canonicalize, inputHash, receiptStatus, verifyReceipt, gate } from '../src/engine/receipt.js';
 import { toSnapshot } from '../src/engine/snapshot.js';
 
@@ -309,4 +309,17 @@ test('toSnapshot normalizes Jira REST v3 shapes', () => {
   assert.deepEqual(s.issueLinks[0], { key: 'RCP-3', relation: 'is blocked by', status: 'To Do', statusCategory: 'new' });
   assert.equal(s.remoteLinks[0].title, 'AC2 run');
   assert.equal(s.subtasks[0].statusCategory, 'done');
+});
+
+// ---------- link labels ----------
+test('extractLinkLabels keeps the text the author wrote for each link', () => {
+  const d = doc(p(link('PR #12', 'https://git.example/pr/12'), ' and https://bare.example/x ', link('https://same.example', 'https://same.example')));
+  assert.deepEqual(extractLinkLabels(d), { 'https://git.example/pr/12': 'PR #12' });
+});
+
+test('evidence from a comment carries the link text as its title', () => {
+  const r = audit(snap({ comments: fullEvidence }));
+  assert.equal(r.criteria[0].evidence[0].title, 'test run');
+  assert.equal(r.criteria[1].evidence[0].title, 'PR #12');
+  assert.equal(r.criteria[2].evidence[0].title, '');
 });
