@@ -40,7 +40,20 @@ const tasks = (...items) => ({
 });
 const doc = (...c) => ({ type: 'doc', version: 1, content: c });
 
-const DEMO = 'https://example.com/demo';
+// Real evidence from this repository: a merged pull request, its CI runs,
+// and permalinks to the code and tests at the merge commit.
+const REPO = 'https://github.com/alpalbayrak91-boop/receipts-for-jira';
+const MERGE = 'be5d92e62ab2b5d144117fde646e74c69e00f6d4';
+const EV = {
+  pr: `${REPO}/pull/1`,
+  prCi: `${REPO}/actions/runs/50460225226`,
+  mainCi: `${REPO}/actions/runs/50460276370`,
+  labelTests: `${REPO}/blob/${MERGE}/test/engine.test.js#L315-L325`,
+  labelCode: `${REPO}/blob/${MERGE}/src/engine/adf.js#L71`,
+  gateCode: `${REPO}/blob/${MERGE}/src/index.js#L86`,
+  gateTests: `${REPO}/blob/${MERGE}/test/engine.test.js#L285`,
+  blockedShot: `${REPO}/blob/main/docs/screenshots/done-blocked.png`,
+};
 
 async function createIssue(summary, description, type = 'Story') {
   const out = await jira('POST', '/rest/api/3/issue', {
@@ -51,45 +64,45 @@ async function createIssue(summary, description, type = 'Story') {
 const comment = (key, body) => jira('POST', `/rest/api/3/issue/${key}/comment`, { body });
 
 async function seed() {
-  // 1) Will PASS: every criterion has linked evidence.
+  // 1) Will PASS: every criterion has linked evidence (a real merged PR and its CI).
   const k1 = await createIssue(
-    'Password reset email',
+    'Show the link text for evidence in the issue panel',
     doc(
-      p('Users who forget their password can request a reset email.'),
+      p('Evidence links should read like "PR #12", not like a raw URL.'),
       h(2, 'Acceptance criteria'),
-      ul('Reset email is sent within one minute of the request', 'Reset link expires after 24 hours', 'Every reset is written to the audit log'),
+      ul('The panel shows the link text for evidence links', 'Unit tests cover link text extraction', 'CI is green on main after the merge'),
     ),
   );
-  await comment(k1, doc(p('AC1: delivery timing test ', a('CI run #1842', `${DEMO}/ci/runs/1842`))));
-  await comment(k1, doc(p('AC2: expiry covered in ', a('PR #311', `${DEMO}/repo/pull/311`))));
-  await comment(k1, doc(p('AC3: audit log query result ', a('log query', `${DEMO}/logs/query/reset-events`))));
-  await comment(k1, doc(p('All tests pass: ', a('pipeline 1842', `${DEMO}/ci/pipelines/1842`))));
+  await comment(k1, doc(p('AC1: implemented in ', a('PR #1', EV.pr))));
+  await comment(k1, doc(p('AC2: ', a('new unit tests', EV.labelTests))));
+  await comment(k1, doc(p('AC3: ', a('CI run on main', EV.mainCi))));
+  await comment(k1, doc(p('Merged, tests pass: ', a('CI run on the PR', EV.prCi))));
 
   // 2) Will HOLD: unticked box, TODO, unbacked claim, open blocker.
-  const blocker = await createIssue('Currency rounding rules for exports', doc(p('Decide rounding for multi-currency totals.')), 'Task');
+  const blocker = await createIssue('Decide the JQL property name for receipts', doc(p('Pick a stable name before we index it.')), 'Task');
   const k2 = await createIssue(
-    'Export invoices to CSV',
+    'Make receipts searchable with JQL',
     doc(
-      p('Finance needs a CSV export of invoices for month-end close.'),
+      p('Leads want a filter of everything that is HOLD.'),
       h(2, 'Acceptance criteria'),
-      tasks([true, 'Export button on the invoice list downloads a CSV'], [true, 'CSV columns match the finance template'], [false, 'Totals are rounded per the currency rules']),
-      p('TODO: confirm rounding with finance.'),
+      tasks([true, 'The receipt verdict is indexed as an entity property'], [true, 'A JQL filter returns all HOLD work items'], [false, 'The README documents the JQL syntax']),
+      p('TODO: confirm the property name.'),
     ),
   );
-  await comment(k2, doc(p('AC1 works, see ', a('screen recording', `${DEMO}/recordings/csv-export`))));
+  await comment(k2, doc(p('AC1 started in ', a('the receipt code', EV.gateCode))));
   await comment(k2, doc(p('Fixed in the latest build, tests pass. Ready to close.')));
   await jira('POST', '/rest/api/3/issueLink', { type: { name: 'Blocks' }, inwardIssue: { key: blocker }, outwardIssue: { key: k2 } });
 
   // 3) HOLD first, PASS after evidence is added (the demo flow).
   const k3 = await createIssue(
-    'Rate-limit login attempts',
+    'Block Done without a PASS receipt',
     doc(
-      p('Stop brute-force attacks on the login form.'),
+      p('Nobody, human or agent, should close a work item without evidence.'),
       h(2, 'Acceptance criteria'),
-      ul('After 5 failed attempts the account is locked for 15 minutes', 'Locked users see a clear message with the unlock time', 'Security team is alerted on repeated lockouts'),
+      ul('The Done transition is refused while the latest receipt is HOLD', 'The error message names the missing evidence', 'Unit tests cover the gate'),
     ),
   );
-  await comment(k3, doc(p('AC1 implemented in ', a('PR #402', `${DEMO}/repo/pull/402`))));
+  await comment(k3, doc(p('AC1 implemented in ', a('validateDone', EV.gateCode))));
   await comment(k3, doc(p('All acceptance criteria met. Tests pass. Ready to close.')));
 
   console.log(JSON.stringify({ pass: k1, hold: k2, holdThenPass: k3, blocker }, null, 2));
@@ -98,12 +111,13 @@ async function seed() {
 async function addEvidence(key) {
   await comment(
     key,
-    doc(
-      { type: 'bulletList', content: [
-        { type: 'listItem', content: [p('AC2: lockout message screenshot ', a('screenshot', `${DEMO}/screens/lockout-message.png`))] },
-        { type: 'listItem', content: [p('AC3: alert rule and test alert ', a('alert run', `${DEMO}/alerts/lockout-test`))] },
-      ] },
-    ),
+    doc({
+      type: 'bulletList',
+      content: [
+        { type: 'listItem', content: [p('AC2: ', a('screenshot of the refused transition', EV.blockedShot))] },
+        { type: 'listItem', content: [p('AC3: ', a('gate unit tests', EV.gateTests), ' and ', a('CI run', EV.mainCi))] },
+      ],
+    }),
   );
   console.log(`Evidence for AC2 and AC3 added to ${key}.`);
 }
