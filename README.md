@@ -2,9 +2,11 @@
 
 **Done means shown.**
 
+Demo video (4:25, narrated with a synthetic voice): https://youtu.be/CfBudwxxjQk
+
 ![The Done gate refusing a HOLD work item](docs/screenshots/done-blocked.png)
 
-People and AI coding agents move Jira work items to Done with comments like "tests pass", "fixed in PR" or "all acceptance criteria met". Nobody checks the evidence. Receipts for Jira matches every acceptance criterion and every completion claim to linked evidence, issues a hashed receipt, and can block the Done transition until the receipt says PASS.
+People and AI coding agents often move Jira work items to Done with comments like "tests pass", "fixed in PR" or "all acceptance criteria met", and the evidence behind them often goes unchecked. Receipts for Jira matches each acceptance criterion to linked evidence, checks common completion claims, issues a hashed receipt, and, once an admin adds its workflow rule, can block the Done transition until the receipt says PASS.
 
 It is a Forge app for Jira with:
 
@@ -14,7 +16,7 @@ It is a Forge app for Jira with:
 | Issue panel | `jira:issuePanel` (UI Kit) | Per-criterion table with evidence links, verdict, blockers, "Run audit", "Comment missing evidence", receipt history. |
 | Done gate | `jira:workflowValidator` | Refuses a transition unless the work item has a current, untampered PASS receipt. |
 | Receipts Auditor | `rovo:agent` + 3 `action` modules | Rovo agent that audits, explains HOLD reasons in plain words and, after the user confirms, posts the missing-evidence list as a comment. |
-| MCP server | `rovo:mcp` | Exposes `audit-issue` and `get-receipt` to external MCP clients (any MCP-compatible coding agent or IDE), so coding agents check before they claim. |
+| MCP server | `rovo:mcp` | Exposes `audit-issue` and `get-receipt` to external MCP clients (any MCP-compatible coding agent or IDE), so a coding agent can check before it claims a task is done. |
 | Agent skill | `skills/receipts-for-jira/SKILL.md` | Open-source skill file that tells third-party agents when and how to use the tools. |
 
 ## What the audit checks
