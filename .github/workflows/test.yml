@@ -13,4 +13,4 @@ jobs:
         with:
           node-version: 24
       - name: Engine unit tests
-        run: node --test test/
+        run: node --test test/*.test.js

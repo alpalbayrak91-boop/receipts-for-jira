@@ -5,7 +5,7 @@
   "license": "MIT",
   "description": "Receipts for Jira: done means shown. A Forge app that matches acceptance criteria to linked evidence and issues hashed receipts.",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test test/*.test.js",
     "lint": "forge lint"
   },
   "dependencies": {
