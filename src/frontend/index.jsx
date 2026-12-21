@@ -56,11 +56,11 @@ function EvidenceCell({ criterion }) {
             <Link href={e.ref} openNewTab>
               {e.title || shortUrl(e.ref)}
             </Link>{' '}
-            ({sourceLabel(e.source)})
+            ({sourceLabel(e.source)}{e.carried ? ' · earlier criterion, excluded' : ''})
           </Text>
         ) : (
           <Text key={i}>
-            {e.ref} ({sourceLabel(e.source)})
+            {e.ref} ({sourceLabel(e.source)}{e.carried ? ' · earlier criterion, excluded' : ''})
           </Text>
         ),
       )}
@@ -155,6 +155,15 @@ const App = () => {
         </Text>
       </Box>
 
+      {receiptStatus === 'stale' && (
+        <SectionMessage appearance="warning" title="What changed since the last audit?">
+          <Stack space="space.050">
+            {(result.changes || []).slice(0, 8).map((line, i) => <Text key={i}>{line}</Text>)}
+            {result.changes?.length > 8 && <Text>{result.changes.length - 8} more changes. Review the table below.</Text>}
+            {!result.changes?.length && <Text>The issue context changed. Check comments, open work and linked issues before recording another audit.</Text>}
+          </Stack>
+        </SectionMessage>
+      )}
       {rows.length > 0 && (
         <DynamicTable
           head={{

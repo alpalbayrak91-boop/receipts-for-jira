@@ -4,7 +4,7 @@
 
 import { adfToText, extractAcceptanceCriteria, extractLinks, extractLinkLabels, countMedia, segments, linksInText } from './adf.js';
 
-export const ENGINE_VERSION = '1.0.0';
+export const ENGINE_VERSION = '1.1.0';
 
 const STOP = new Set(
   'a an and are as at be by can for from has have in is it its of on or that the this to was were will with should must when then user users able not no all any each every via into than also only'.split(' '),
@@ -117,7 +117,7 @@ const BLOCKING_LINK_RE = /(blocked by|depends on|is caused by|requires)/i;
  * @param {object} snapshot normalized issue snapshot (see snapshot.js)
  * @returns {object} result with verdict PASS or HOLD
  */
-export function audit(snapshot) {
+export function audit(snapshot, previous = null) {
   const s = snapshot || {};
   const comments = (s.comments || []).filter((c) => !c.fromApp);
   const remoteLinks = s.remoteLinks || [];
@@ -191,7 +191,7 @@ export function audit(snapshot) {
       const byRef = refs.has(c.n);
       const byText = !byRef && refs.size === 0 && overlap(c._tokens, label) >= OVERLAP_THRESHOLD;
       if (byRef || byText) {
-        addEvidence(c, { kind: 'remote-link', ref: rl.url, title: rl.title || '', source: 'remote link', why: byRef ? `title references ${c.id}` : 'title matches criterion' });
+        addEvidence(c, { kind: 'remote-link', ref: rl.url, title: rl.title || '', source: 'remote link', sourceId: String(rl.id ?? ''), why: byRef ? `title references ${c.id}` : 'title matches criterion' });
       }
     }
   }
@@ -201,7 +201,7 @@ export function audit(snapshot) {
     const name = at.filename || '';
     const refs = acRefs(name.replace(/[_.]/g, ' '));
     for (const c of criteria) {
-      if (refs.has(c.n)) addEvidence(c, { kind: 'attachment', ref: name, source: 'attachment', why: `file name references ${c.id}` });
+      if (refs.has(c.n)) addEvidence(c, { kind: 'attachment', ref: name, source: 'attachment', sourceId: String(at.id ?? ''), why: `file name references ${c.id}` });
     }
   }
 
@@ -227,6 +227,46 @@ export function audit(snapshot) {
       }
     }
   }
+
+  // An old AC number can be recycled when a new requirement takes its place.
+  // Keep the link visible, but don't treat it as a new assertion. A new
+  // comment has its own identity, even when it deliberately reuses a URL.
+  const priorById = new Map((previous?.criteria || []).map((c) => [c.id, c]));
+  const norm = (v) => String(v ?? '').trim().replace(/\s+/gu, ' ');
+  const signature = (e) => JSON.stringify([e.kind, e.source, e.ref, e.sourceId || '']);
+  const seen = new Set(previous?.sourceKeys || []);
+  const legacy = previous && !previous.sourceKeys;
+  const seenBefore = (e) => {
+    if (e.source.startsWith('comment ')) return seen.has(e.source);
+    if (e.sourceId) return seen.has(e.kind + ' ' + e.sourceId);
+    return false;
+  };
+  const changes = [];
+  for (const c of criteria) {
+    const old = priorById.get(c.id);
+    if (!previous) continue;
+    priorById.delete(c.id);
+    const changed = !old || norm(old.text) !== norm(c.text);
+    const priorEvidence = new Map((old?.evidence || []).map((e) => [signature(e), e]));
+    let added = 0;
+    for (const e of c.evidence) {
+      const key = signature(legacy ? { ...e, sourceId: '' } : e);
+      const was = priorEvidence.get(key);
+      if (!was) added++;
+      if (was?.carried || (changed && (was || seenBefore(e)))) e.carried = true;
+      priorEvidence.delete(key);
+    }
+    const delta = [];
+    if (!old) delta.push('added');
+    else if (changed) delta.push('wording or position changed');
+    if (added) delta.push(added + ' new evidence item(s)');
+    if (priorEvidence.size) delta.push(priorEvidence.size + ' evidence item(s) removed');
+    if (delta.length) changes.push(c.id + ': ' + delta.join(', '));
+    if (c.evidence.length && c.evidence.every((e) => e.carried)) {
+      c.problems.push('evidence belongs to an earlier version of this criterion. Review it and add a new comment with ' + c.id + ' and a link');
+    }
+  }
+  for (const id of priorById.keys()) changes.push(id + ' removed');
 
   // Criterion status.
   for (const c of criteria) {
@@ -308,6 +348,7 @@ export function audit(snapshot) {
 
   return {
     engineVersion: ENGINE_VERSION,
+    changes,
     issueKey: s.key || null,
     verdict,
     summary,

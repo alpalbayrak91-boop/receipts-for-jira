@@ -5,7 +5,7 @@ import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { audit } from './engine/audit.js';
 import { toSnapshot } from './engine/snapshot.js';
-import { buildReceipt, receiptStatus, gate } from './engine/receipt.js';
+import { buildReceipt, receiptStatus, verifyReceipt, gate } from './engine/receipt.js';
 import { createSamples, SAMPLE_LABEL } from './samples.js';
 
 export const PROPERTY_KEY = 'receipts-for-jira';
@@ -48,6 +48,9 @@ export async function loadSnapshot(issueKey, as = 'user') {
       startAt += (page.comments || []).length;
       if (startAt >= page.total || (page.comments || []).length === 0) break;
     }
+    if (all.length < embedded.total || new Set(all.map(c => c.id)).size !== all.length) {
+      throw new Error('The comment list was incomplete or changed while loading. Retry after the discussion settles.');
+    }
     issue.fields.comment.comments = all;
   }
   const remote = await getJson(as, route`/rest/api/3/issue/${issueKey}/remotelink`);
@@ -69,8 +72,8 @@ export async function getHistory(issueId) {
 /** Audit and (optionally) record a new receipt. */
 export async function runAudit(issueKey, { record = true, as = 'user', via = 'panel' } = {}) {
   const snapshot = await loadSnapshot(issueKey, as);
-  const result = audit(snapshot);
   const previous = await getStoredReceipt(snapshot.id);
+  const result = audit(snapshot, verifyReceipt(previous) ? previous : null);
   let receipt = previous;
   if (record) {
     receipt = buildReceipt(result, snapshot, {
@@ -118,7 +121,8 @@ export async function checkGate(issueKey) {
 /** Post a comment that lists what is missing. Written by the app. */
 export async function postMissingEvidenceComment(issueKey, as = 'user') {
   const snapshot = await loadSnapshot(issueKey, as); // permission check as the caller
-  const result = audit(snapshot);
+  const previous = await getStoredReceipt(snapshot.id);
+  const result = audit(snapshot, verifyReceipt(previous) ? previous : null);
   const blockers = result.findings.filter((f) => f.severity === 'blocker');
   if (blockers.length === 0) return { posted: false, message: 'Nothing is missing: the audit passes.' };
   const text = (s) => ({ type: 'text', text: s });
@@ -150,12 +154,14 @@ export function compact(result, receipt, status) {
   return {
     issueKey: result.issueKey,
     verdict: result.verdict,
+    changes: result.changes,
     summary: result.summary,
     criteria: result.criteria.map((c) => ({
       id: c.id,
       text: c.text,
       status: c.status,
-      evidence: c.evidence.map((e) => e.ref),
+      evidence: c.evidence.filter((e) => !e.carried).map((e) => e.ref),
+      priorEvidence: c.evidence.filter((e) => e.carried).map((e) => e.ref),
       problems: c.problems,
     })),
     blockers: result.findings.filter((f) => f.severity === 'blocker').map((f) => f.message),

@@ -1,6 +1,6 @@
 # Receipts for Jira: privacy policy
 
-Last updated: 19 December 2026
+Last updated: 21 December 2026
 
 Receipts for Jira is a Forge app. It runs on Atlassian's Forge platform ("Runs on Atlassian"); it has no servers of its own and makes no outbound HTTP calls. The only way audit results leave Atlassian is the MCP tools described under "Sharing".
 
@@ -11,7 +11,7 @@ To audit a work item, the app reads, with the permissions of the person (or agen
 - A receipt for each audited work item, in Forge app storage: the verdict (PASS or HOLD), the acceptance criteria text, the evidence links it matched, the blocking findings, SHA-256 hashes, the time of the audit and how it was started (issue panel or agent tool).
 - A short public summary of the latest receipt as a Jira issue property (`receipts-for-jira`) on the work item.
 - When a user presses "Create sample work items", a note that the samples were created in that project, with their keys and titles, so they are never created twice.
-- No account IDs, names, e-mail addresses or other personal data are stored by the app.
+- The latest receipt records the Jira object IDs of comments, attachments and remote links present at audit time, including unmatched sources. These help identify evidence that predates a new requirement. The app does not intentionally collect user account IDs. Criterion text, linked URLs and excerpts of findings may themselves contain personal information. Only include material appropriate for the work item.
 
 ## What the app writes to Jira
 - The issue property above.

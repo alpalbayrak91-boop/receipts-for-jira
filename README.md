@@ -21,10 +21,20 @@ It is a Forge app for Jira with:
 
 ![Architecture: one deterministic engine behind the issue panel, the Done gate, the Rovo agent and the MCP tools](docs/architecture.png)
 
+## Try a requirement change
+
+A receipt can become stale even when the new audit looks green. Try changing the meaning of AC2 on a passing sample, leaving the original AC2 comment in place.
+
+1. Reopen Receipts. The panel lists the changed criterion and labels its earlier evidence as excluded.
+2. Run the audit twice. The outcome stays on HOLD. Repeating the audit cannot refresh the old assertion.
+3. Check what the test actually covers. After review, post a new comment naming AC2 with a link to the relevant test. The next audit can accept the new assertion. Other unchanged criteria keep their evidence.
+
+The comparison uses the latest recorded snapshot, position and wording, and Jira source identities. It cannot infer edits made and undone between audits. For pre-upgrade receipts only previously matched evidence is available for comparison. A new comment referencing the same URL is an explicit reassertion. Reviewers must check the linked content themselves. The MCP audit result includes changes and separates prior evidence from current evidence. No new permissions are required.
+
 ## Try it in about a minute (no terminal)
 
 1. Install the app with the installation link (see `INSTALL_LINK.txt` or the Devpost page) on a Jira Cloud site where you are an admin, product Jira.
-2. Open any work item (create one if the project is empty). Click the apps icon next to the title (or "..." > Apps) and choose **Receipts**. The panel stays on that work item from then on.
+2. Create a new task with just a summary in a test project. Click the apps icon next to the title (or "..." > Apps) and choose **Receipts**. The panel stays on that work item from then on.
 3. The work item has no acceptance criteria yet, so the panel offers **Create sample work items**. Click it. It creates four work items in this project, labelled `receipts-sample`, and lists their keys. Clicking it again creates nothing new.
 4. Open "Receipts sample: Make receipts searchable with JQL" and open the Receipts panel: **HOLD**, with one row per criterion and the reasons (a TODO, an unticked box, a claim with no link, an open blocker).
 5. Open "Receipts sample: Show the link text for evidence in the issue panel", open the panel and click **Run audit**: **PASS**, with a receipt hash and history.

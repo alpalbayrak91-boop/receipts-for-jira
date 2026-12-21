@@ -35,7 +35,7 @@ export function inputHash(snapshot) {
     description: s.description || null,
     comments: (s.comments || []).filter((c) => !c.fromApp).map((c) => ({ id: String(c.id), body: c.body || null })),
     attachments: (s.attachments || []).map((a) => ({ id: String(a.id), filename: a.filename })),
-    remoteLinks: (s.remoteLinks || []).map((r) => ({ id: String(r.id), url: r.url, title: r.title || '' })),
+    remoteLinks: (s.remoteLinks || []).map((r) => ({ id: String(r.id), url: r.url, title: r.title || '', ...(r.summary ? { summary: r.summary } : {}) })),
     issueLinks: (s.issueLinks || []).map((l) => ({ key: l.key, relation: l.relation || '', statusCategory: l.statusCategory || '' })),
     subtasks: (s.subtasks || []).map((t) => ({ key: t.key, statusCategory: t.statusCategory || '' })),
   };
@@ -60,11 +60,20 @@ export function buildReceipt(result, snapshot, meta = {}) {
     summary: result.summary,
     engineVersion: result.engineVersion,
     inputHash: inputHash(snapshot),
+    // Include unmatched sources too. An existing comment naming AC2 must
+    // not silently cover an AC2 that did not exist at the last review.
+    sourceKeys: [
+      ...(snapshot.comments || []).filter(c => !c.fromApp).map(c => 'comment ' + c.id),
+      ...(snapshot.attachments || []).map(a => 'attachment ' + a.id),
+      ...(snapshot.remoteLinks || []).map(r => 'remote-link ' + r.id),
+    ].sort(),
     criteria: result.criteria.map((c) => ({
       id: c.id,
       text: c.text,
       status: c.status,
-      evidence: c.evidence.map((e) => ({ kind: e.kind, ref: e.ref, source: e.source })),
+      evidence: c.evidence.map((e) => ({
+        kind: e.kind, ref: e.ref, source: e.source, ...(e.sourceId ? { sourceId: e.sourceId } : {}), ...(e.carried ? { carried: true } : {}),
+      })),
     })),
     blockers: result.findings.filter((f) => f.severity === 'blocker').map((f) => f.message),
     generatedAt: meta.generatedAt || null,
