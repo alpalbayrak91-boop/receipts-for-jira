@@ -1,7 +1,7 @@
 // Helpers for reading Atlassian Document Format (ADF) deterministically.
 // No network, no randomness: same input -> same output.
 
-const URL_RE = /https?:\/\/[^\s<>()\[\]"'`]+[^\s<>()\[\]"'`.,;:!?]/g;
+const URL_RE = /https?:\/\/[^\s<>()\[\]"'`]+[^\s<>()\[\]"'`.,;:!?]/gi;
 
 /** Return true when a text node is struck through (struck text is ignored). */
 function isStruck(node) {
@@ -88,16 +88,27 @@ export function extractLinkLabels(node) {
 }
 
 /** Count media nodes (inline attachments/screenshots). */
-export function countMedia(node) {
+export function mediaInfo(node, collectId) {
+  const ids = [];
   let count = 0;
   const walk = (n) => {
     if (n == null || typeof n !== 'object') return;
     if (Array.isArray(n)) return n.forEach(walk);
-    if (n.type === 'media' || n.type === 'mediaInline') count += 1;
+    if (n.type === 'media' || n.type === 'mediaInline') {
+      count++;
+      if (n.attrs?.id) {
+        ids.push(String(n.attrs.id));
+        collectId?.(String(n.attrs.id));
+      }
+    }
     if (Array.isArray(n.content)) n.content.forEach(walk);
   };
   walk(node);
-  return count;
+  return { media: count, ...(ids.length && count === ids.length ? { mediaKey: JSON.stringify(ids.sort()) } : {}) };
+}
+
+export function countMedia(node) {
+  return mediaInfo(node).media;
 }
 
 /** Find plain URLs in a plain string. */
@@ -132,17 +143,22 @@ function readItem(item) {
   return {
     text: nestedText ? `${text} (${nestedText})` : text,
     checked,
+    ...(item.attrs?.localId ? { itemId: String(item.attrs.localId) } : {}),
     links: extractLinks(item),
-    media: countMedia(item),
+    ...mediaInfo(item),
   };
 }
 
-function itemsOfList(list) {
+function itemsOfList(list, nodes) {
   const out = [];
   for (const item of list.content || []) {
-    if (item.type === 'listItem' || item.type === 'taskItem') out.push(readItem(item));
+    if (item.type === 'listItem' || item.type === 'taskItem') {
+      const data = readItem(item);
+      if (data.text && nodes) nodes.push(item);
+      out.push(data);
+    }
     // taskList may nest another taskList directly
-    if (item.type === 'taskList') out.push(...itemsOfList(item));
+    if (item.type === 'taskList') out.push(...itemsOfList(item, nodes));
   }
   return out;
 }
@@ -152,7 +168,7 @@ function itemsOfList(list) {
  * Returns { found: boolean, items: [{text, checked, links, media}] }.
  * `found` is true when an acceptance-criteria section heading exists.
  */
-export function extractAcceptanceCriteria(doc) {
+export function extractAcceptanceCriteria(doc, nodes) {
   const blocks = doc && Array.isArray(doc.content) ? doc.content : [];
   let inSection = false;
   let sectionLevel = 0;
@@ -175,27 +191,49 @@ export function extractAcceptanceCriteria(doc) {
     }
     if (!inSection) continue;
     if (block.type === 'bulletList' || block.type === 'orderedList' || block.type === 'taskList') {
-      items.push(...itemsOfList(block));
+      items.push(...itemsOfList(block, nodes));
     }
   }
   return { found, items: items.filter((i) => i.text.length > 0) };
 }
 
-/** Split a comment body into top-level segments (paragraphs, list items). */
+// Keep row context across cells, but never let a reference borrow a link
+// from the next row or a different bullet. Hard breaks delimit evidence.
 export function segments(doc) {
   const out = [];
-  const blocks = doc && Array.isArray(doc.content) ? doc.content : [];
-  for (const b of blocks) {
-    if (b.type === 'bulletList' || b.type === 'orderedList' || b.type === 'taskList') {
-      for (const item of b.content || []) out.push(item);
-    } else {
-      out.push(b);
+  let scope = 0;
+  function collect(block, group) {
+    if (['bulletList', 'orderedList', 'taskList', 'table'].includes(block.type)) {
+      for (const item of block.content || []) collect(item, ++scope);
+      return;
     }
+    if (['listItem', 'blockquote', 'panel', 'expand', 'doc'].includes(block.type)) {
+      const inner = ['blockquote', 'panel', 'expand'].includes(block.type) ? ++scope : group;
+      for (const item of block.content || []) collect(item, inner);
+      return;
+    }
+    if (!['paragraph', 'taskItem', 'codeBlock'].includes(block.type)) {
+      out.push({ node: block, group });
+      return;
+    }
+    const lines = [[]];
+    for (const n of block.content || []) {
+      if (n.type === 'hardBreak') lines.push([]);
+      else if (n.type === 'text' && !n.marks?.some(m => m.type === 'link') && /[\r\n]|[.!?]\s+(?:AC|criterion|criteria|kriter)\s*[-#:]?\s*\d/iu.test(n.text)) {
+        n.text.split(/\r?\n|\r|(?<=[.!?])\s+(?=(?:AC|criterion|criteria|kriter)\s*[-#:]?\s*\d)/iu).forEach((text, i) => {
+          if (i) lines.push([]);
+          if (text) lines.at(-1).push({ ...n, text });
+        });
+      } else lines.at(-1).push(n);
+    }
+    for (const content of lines) out.push({ node: { ...block, content }, group });
   }
-  return out.map((node) => ({
+  if (doc && typeof doc === 'object') collect(doc, 0);
+  return out.map(({ node, group }) => ({
+    group,
     text: adfToText(node).replace(/\s+/g, ' ').trim(),
     links: extractLinks(node),
     labels: extractLinkLabels(node),
-    media: countMedia(node),
+    ...mediaInfo(node),
   }));
 }

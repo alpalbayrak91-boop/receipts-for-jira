@@ -2,9 +2,13 @@
 // It checks that evidence EXISTS and is LINKED to each criterion.
 // It does not open links and cannot tell whether the evidence is correct.
 
-import { adfToText, extractAcceptanceCriteria, extractLinks, extractLinkLabels, countMedia, segments, linksInText } from './adf.js';
+import { createHash } from 'node:crypto';
+import { extractLinks, mediaInfo, adfToText, extractAcceptanceCriteria, segments, linksInText } from './adf.js';
 
-export const ENGINE_VERSION = '1.1.1';
+export const ENGINE_VERSION = '1.2.0';
+
+// Paths, fragments and query strings are evidence addresses, never instructions.
+const withoutUrls = (value) => (value || '').replace(/https?:\/\/[^\s<>"']+/giu, ' ');
 
 const STOP = new Set(
   'a an and are as at be by can for from has have in is it its of on or that the this to was were will with should must when then user users able not no all any each every via into than also only'.split(' '),
@@ -12,11 +16,10 @@ const STOP = new Set(
 
 /** Lowercase content words used for overlap matching. */
 export function tokens(text) {
-  return (text || '')
+  return withoutUrls(text)
     .normalize('NFC')
     .toLowerCase()
     .replace(/i\u0307/g, 'i')
-    .replace(/https?:\/\/\S+/g, ' ')
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .split(' ')
     .filter((t) => t.length > 2 && !STOP.has(t));
@@ -27,7 +30,8 @@ export function acRefs(text) {
   const refs = new Set();
   const re = /(?:^|[^\p{L}\p{M}\p{N}_])(?:AC|criterion|criteria|kr[iİ]ter)\s*[-#:]?\s*(\d{1,3})(?![\p{L}\p{M}\p{N}_])/giu;
   let m;
-  while ((m = re.exec(text || '')) !== null) refs.add(Number(m[1]));
+  const plain = withoutUrls(text);
+  while ((m = re.exec(plain)) !== null) refs.add(Number(m[1]));
   return refs;
 }
 
@@ -59,7 +63,7 @@ const MARKERS = [
 /** Find incompleteness markers in a text. Returns [{marker, excerpt}]. */
 export function findMarkers(text) {
   const out = [];
-  const lines = (text || '').split(/\n+/);
+  const lines = withoutUrls(text).split(/\n+/);
   for (const line of lines) {
     for (const { re, label } of MARKERS) {
       if (re.test(line)) out.push({ marker: label, excerpt: line.trim().slice(0, 160) });
@@ -96,7 +100,7 @@ const CLAIM_PHRASES = [
 
 /** Detect completion claims in a text. Returns the matched phrases (deduped, ordered). */
 export function findClaims(text) {
-  const t = ' ' + (text || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+  const t = ' ' + withoutUrls(text).toLowerCase().replace(/\s+/g, ' ') + ' ';
   const hits = [];
   for (const p of CLAIM_PHRASES) {
     const re = new RegExp(`(^|[^a-z])${p.replace(/ /g, '\\s+')}([^a-z]|$)`);
@@ -133,6 +137,7 @@ export function audit(snapshot, previous = null) {
     n: i + 1,
     text: item.text,
     checked: item.checked,
+    ...(item.itemId ? { itemId: item.itemId } : {}),
     evidence: [],
     problems: [],
     _tokens: tokens(item.text),
@@ -140,47 +145,37 @@ export function audit(snapshot, previous = null) {
   }));
 
   const addEvidence = (c, ev) => {
-    if (!c.evidence.some((e) => e.kind === ev.kind && e.ref === ev.ref && e.source === ev.source)) c.evidence.push(ev);
+    if (!c.evidence.some((e) => e.kind === ev.kind && e.ref === ev.ref && e.source === ev.source && e.sourceId === ev.sourceId)) c.evidence.push(ev);
   };
 
   // 1. Evidence written inside the criterion itself.
   for (const c of criteria) {
     for (const url of c._inline.links) addEvidence(c, { kind: 'link', ref: url, source: 'criterion' });
-    if (c._inline.media > 0) addEvidence(c, { kind: 'media', ref: `${c._inline.media} inline file(s)`, source: 'criterion' });
+    if (c._inline.media > 0) addEvidence(c, { kind: 'media', ref: `${c._inline.media} inline file(s)`, source: 'criterion', sourceId: c._inline.mediaKey });
   }
 
   // 2. Evidence in comments, matched segment by segment.
   for (const cm of comments) {
     const segs = segments(cm.body);
-    let pairedAny = false;
-    for (const seg of segs) {
+    for (const [i, seg] of segs.entries()) {
       const has = seg.links.length > 0 || seg.media > 0;
       if (!has) continue;
-      const refs = acRefs(seg.text);
+      let refs = acRefs(seg.text);
+      // A caption can introduce the next evidence block. Never join all
+      // references to all links in a comment, even when no matches exist.
+      const prev = segs[i - 1];
+      const caption = withoutUrls(seg.text).trim();
+      const evidenceOnly = !caption || Object.values(seg.labels).includes(caption);
+      if (!refs.size && evidenceOnly && prev && prev.group === seg.group && !prev.links.length && !prev.media) {
+        refs = acRefs(prev.text);
+      }
       for (const c of criteria) {
         const byRef = refs.has(c.n);
         const byText = !byRef && refs.size === 0 && overlap(c._tokens, seg.text) >= OVERLAP_THRESHOLD;
         if (!byRef && !byText) continue;
-        pairedAny = true;
         const why = byRef ? `comment references ${c.id}` : 'comment text matches criterion';
         for (const url of seg.links) addEvidence(c, { kind: 'link', ref: url, title: seg.labels[url] || '', source: `comment ${cm.id}`, why });
-        if (seg.media > 0) addEvidence(c, { kind: 'media', ref: `${seg.media} file(s) in comment`, source: `comment ${cm.id}`, why });
-      }
-    }
-    // Fallback: the comment names ACs in one place and links in another.
-    if (!pairedAny) {
-      const whole = adfToText(cm.body);
-      const refs = acRefs(whole);
-      const links = extractLinks(cm.body);
-      const labels = extractLinkLabels(cm.body);
-      const media = countMedia(cm.body);
-      if (refs.size > 0 && (links.length > 0 || media > 0)) {
-        for (const c of criteria) {
-          if (!refs.has(c.n)) continue;
-          const why = `comment references ${c.id}`;
-          for (const url of links) addEvidence(c, { kind: 'link', ref: url, title: labels[url] || '', source: `comment ${cm.id}`, why });
-          if (media > 0) addEvidence(c, { kind: 'media', ref: `${media} file(s) in comment`, source: `comment ${cm.id}`, why });
-        }
+        if (seg.media > 0) addEvidence(c, { kind: 'media', ref: `${seg.media} file(s) in comment`, sourceId: seg.mediaKey, source: `comment ${cm.id}`, why });
       }
     }
   }
@@ -215,7 +210,7 @@ export function audit(snapshot, previous = null) {
     // Only treat a token as an issue key when it is actually linked, or uses
     // this issue's project prefix (so "UTF-8" or "SHA-256" are ignored).
     const prefix = (s.key || '').split('-')[0];
-    const keys = [...new Set((c.text.match(ISSUE_KEY_RE) || []))].filter(
+    const keys = [...new Set((withoutUrls(c.text).match(ISSUE_KEY_RE) || []))].filter(
       (k) => k !== s.key && (linkedByKey.has(k) || (prefix && k.startsWith(prefix + '-'))),
     );
     for (const k of keys) {
@@ -236,30 +231,60 @@ export function audit(snapshot, previous = null) {
   const priorById = new Map((previous?.criteria || []).map((c) => [c.id, c]));
   const norm = (v) => String(v ?? '').trim().replace(/\s+/gu, ' ');
   const signature = (e) => JSON.stringify([e.kind, e.source, e.ref, e.sourceId || '']);
-  const seen = new Set(previous?.sourceKeys || []);
-  const oldInline = new Set((previous?.criteria || []).flatMap(c => c.evidence
-    .filter(e => e.source === 'criterion' && e.kind === 'link')
-    .map(e => e.ref)));
+  // Source ages survive edits to a comment that temporarily remove an
+  // AC tag. Keep one entry per visible source, never the text of a comment.
+  const revision = previous ? (previous.revision || 1) + 1 : 1;
   const legacy = previous && !previous.sourceKeys;
-  const seenBefore = (e) => {
-    if (e.source === 'criterion' && e.kind === 'link') return oldInline.has(e.ref);
-    if (e.source.startsWith('comment ')) return seen.has(e.source);
-    if (e.sourceId) return seen.has(e.kind + ' ' + e.sourceId);
-    return false;
+  const known = new Map(previous?.origins || (previous?.sourceKeys || []).map(k => [k, 1]));
+  const urlKey = url => 'url ' + createHash('sha256').update(url).digest('hex');
+  const keysFor = e => {
+    if (e.kind === 'media' && e.sourceId) return JSON.parse(e.sourceId).map(id => 'media ' + id);
+    if (e.source === 'criterion' && e.kind === 'link') return [urlKey(e.ref)];
+    if (e.source.startsWith('comment ')) return [e.source];
+    if (e.kind === 'linked-issue') return ['issue ' + e.ref];
+    if (e.sourceId) return [e.kind + ' ' + e.sourceId];
+    return [];
   };
+  if (previous && !previous.origins) {
+    for (const c of previous.criteria || []) for (const e of c.evidence) {
+      for (const key of keysFor(e)) known.set(key, 1);
+      if (e.kind === 'link') known.set(urlKey(e.ref), 1);
+    }
+  }
+  const sources = new Set([
+    ...comments.map(c => 'comment ' + c.id),
+    ...attachments.map(a => 'attachment ' + a.id),
+    ...remoteLinks.map(r => 'remote-link ' + r.id),
+    ...[...linkedByKey.keys()].map(k => 'issue ' + k),
+  ]);
+  for (const body of [s.description, ...comments.map(c => c.body)]) {
+    mediaInfo(body, id => sources.add('media ' + id));
+    for (const url of extractLinks(body)) sources.add(urlKey(url));
+  }
+  for (const c of criteria) for (const e of c.evidence) {
+    keysFor(e).forEach(key => sources.add(key));
+    if (e.kind === 'link' || e.kind === 'remote-link') sources.add(urlKey(e.ref));
+  }
+  const origins = [...sources].sort().map(key => [key, known.get(key) || revision]);
   const changes = [];
   for (const c of criteria) {
     const old = priorById.get(c.id);
+    c.since = 1;
     if (!previous) continue;
     priorById.delete(c.id);
-    const changed = !old || norm(old.text) !== norm(c.text);
+    const changed = !old || norm(old.text) !== norm(c.text) ||
+      (Object.hasOwn(previous, 'revision') && old.itemId !== c.itemId);
+    c.since = changed ? revision : old.since || 1;
     const priorEvidence = new Map((old?.evidence || []).map((e) => [signature(e), e]));
     let added = 0;
     for (const e of c.evidence) {
       const key = signature(legacy ? { ...e, sourceId: '' } : e);
       const was = priorEvidence.get(key);
       if (!was) added++;
-      if (was?.carried || (changed && (was || seenBefore(e)))) e.carried = true;
+      const ids = keysFor(e);
+      const predates = ids.length > 0 && ids.every(k => (known.get(k) || revision) < c.since);
+      if (was?.carried || (changed && was) || predates ||
+          (c.since > 1 && e.kind === 'media' && !ids.length)) e.carried = true;
       priorEvidence.delete(key);
     }
     const delta = [];
@@ -354,11 +379,13 @@ export function audit(snapshot, previous = null) {
 
   return {
     engineVersion: ENGINE_VERSION,
+    revision,
+    origins,
     changes,
     issueKey: s.key || null,
     verdict,
     summary,
-    criteria: criteria.map(({ id, text, checked, evidence, problems, status }) => ({ id, text, checked, status, evidence, problems })),
+    criteria: criteria.map(({ id, text, itemId, since, checked, evidence, problems, status }) => ({ id, text, ...(itemId ? { itemId } : {}), since, checked, status, evidence, problems })),
     claims,
     openLinked,
     findings,

@@ -21,6 +21,14 @@ It is a Forge app for Jira with:
 
 ![Architecture: one deterministic engine behind the issue panel, the Done gate, the Rovo agent and the MCP tools](docs/architecture.png)
 
+## Would this edit still pass?
+
+Open a sample with a current PASS. Select **Preview edit to AC2**, change the wording and choose **Check impact**. The panel compares the proposed line with the saved receipt. For example, tightening a reset link's lifetime from 24 hours to 15 minutes leaves the delivery and logging checks intact. The old expiry test needs review.
+
+The preview runs the same engine on a copy. It rechecks the receipt and your access to the issue. It does not update the work item, add a comment or issue a receipt. It supports a single plain-text line up to 240 characters. Close the preview to return to the saved decision.
+
+Run the [nine-case replay](scripts/check-edit.mjs) locally with `node scripts/check-edit.mjs`. For each position in a bullet, numbered or task list it checks the preview against an actual edit, adds a new assertion and withdraws it. The saved PASS must survive preview, the edit must block, the new assertion must pass and its removal must block again.
+
 ## Try a requirement change
 
 A receipt can become stale even when the new audit looks green. Try changing the meaning of AC2 on a passing sample, leaving the original AC2 comment in place.
@@ -29,7 +37,7 @@ A receipt can become stale even when the new audit looks green. Try changing the
 2. Run the audit twice. The outcome stays on HOLD. Repeating the audit cannot refresh the old assertion.
 3. Check what the test actually covers. After review, post a new comment naming AC2 with a link to the relevant test. The next audit can accept the new assertion. Other unchanged criteria keep their evidence.
 
-The comparison uses the latest recorded snapshot, position and wording, and Jira source identities. It cannot infer edits made and undone between audits. For pre-upgrade receipts only previously matched evidence is available for comparison. A new comment referencing the same URL is an explicit reassertion. Reviewers must check the linked content themselves. The MCP audit result includes changes and separates prior evidence from current evidence. No new permissions are required.
+The comparison uses the latest recorded snapshot, position and wording, and Jira source identities. It cannot infer edits made and undone between audits. Older receipts can only provide the identities they originally recorded. Source history covers continuously visible objects. Deleting and recreating an object can give it a new identity. A new comment referencing the same URL is an explicit reassertion. Reviewers must check the linked content themselves. The MCP audit result includes changes and separates prior evidence from current evidence. No new permissions are required.
 
 ## Try it in about a minute (no terminal)
 
@@ -53,6 +61,7 @@ For one work item, the engine reads the description, comments, attachments, remo
    - a remote link (pull request, CI run) whose title names the criterion;
    - an attachment whose file name names the criterion (`ac2-screenshot.png`);
    - a linked work item named in the criterion, if that item is Done.
+   - For predictable matching, use one labelled evidence line per requirement. A shared report can be labelled AC1 and AC2 on the same line. Numbers in URL paths are ignored. Matching is structural and can misread negation or ambiguous prose.
 3. **Flags open work**: TODO, FIXME, TBD, WIP, XXX, HACK, "later", "follow-up", "not yet", "temporary" in the description or human comments (struck-through text is ignored).
 4. **Checks claims**: comments that say "tests pass", "fixed in", "merged", "deployed", "all acceptance criteria met" and similar. A claim with no link of its own blocks while any criterion lacks evidence.
 5. **Checks dependencies**: open subtasks and open "is blocked by" / "depends on" links block; other open links are warnings.
@@ -100,7 +109,7 @@ You need a Jira Cloud site where you are an admin. For the Rovo agent, the site 
 
 ```
 npm install
-npm test                 # 57 unit tests (engine and sample work items, node --test)
+npm test                 # unit tests (engine, preview and sample work items, node --test)
 forge lint
 forge deploy -e development
 forge install --site <site>.atlassian.net --product jira -e development
@@ -121,7 +130,7 @@ src/frontend/index.jsx   issue panel (UI Kit)
 resources/agent/prompt.txt  Rovo agent prompt
 skills/receipts-for-jira/SKILL.md
 scripts/seed-demo.mjs, scripts/mcp-client-demo.mjs
-test/engine.test.js, test/samples.test.js
+test/*.test.js
 docs/architecture.html   source of docs/architecture.png
 ```
 

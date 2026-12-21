@@ -2,6 +2,7 @@
 // A receipt pins the audit result to a hash of the exact issue content that
 // was audited. If that content changes, the receipt becomes "stale".
 
+import { audit, ENGINE_VERSION } from './audit.js';
 import { createHash } from 'node:crypto';
 
 export const RECEIPT_SCHEMA = 'receipts-for-jira/receipt/v1';
@@ -62,6 +63,8 @@ export function buildReceipt(result, snapshot, meta = {}) {
     inputHash: inputHash(snapshot),
     // Include unmatched sources too. An existing comment naming AC2 must
     // not silently cover an AC2 that did not exist at the last review.
+    revision: result.revision,
+    origins: result.origins,
     sourceKeys: [
       ...(snapshot.comments || []).filter(c => !c.fromApp).map(c => 'comment ' + c.id),
       ...(snapshot.attachments || []).map(a => 'attachment ' + a.id),
@@ -69,6 +72,8 @@ export function buildReceipt(result, snapshot, meta = {}) {
     ].sort(),
     criteria: result.criteria.map((c) => ({
       id: c.id,
+      ...(c.itemId ? { itemId: c.itemId } : {}),
+      since: c.since,
       text: c.text,
       status: c.status,
       evidence: c.evidence.map((e) => ({
@@ -99,6 +104,8 @@ export function receiptStatus(receipt, snapshot) {
   if (!receipt) return 'none';
   if (!verifyReceipt(receipt)) return 'tampered';
   if (receipt.inputHash !== inputHash(snapshot)) return 'stale';
+  // Earlier engines could interpret AC numbers inside a URL as assertions.
+  if (receipt.engineVersion !== ENGINE_VERSION && receipt.verdict === 'PASS' && audit(snapshot, receipt).verdict !== 'PASS') return 'stale';
   return 'valid';
 }
 
@@ -107,7 +114,7 @@ export function gate(receipt, snapshot) {
   const status = receiptStatus(receipt, snapshot);
   if (status === 'none') return { allow: false, status, reason: 'No receipt yet. Run the Receipts audit and add evidence until it passes.' };
   if (status === 'tampered') return { allow: false, status, reason: 'The stored receipt does not match its hash. Run the audit again.' };
-  if (status === 'stale') return { allow: false, status, reason: 'The issue changed after the last receipt. Run the audit again.' };
+  if (status === 'stale') return { allow: false, status, reason: 'The issue or evidence rules changed after the last receipt. Run the audit again.' };
   if (receipt.verdict !== 'PASS') {
     const why = (receipt.blockers || []).slice(0, 3).join(' ');
     return { allow: false, status, reason: `Latest receipt is HOLD. ${why}`.trim() };

@@ -1,3 +1,4 @@
+import { previewEdit } from './engine/preview.js';
 import Resolver from '@forge/resolver';
 import { runAudit, viewIssue, checkGate, postMissingEvidenceComment, resolveIssueKey, compact, getStoredReceipt, loadSnapshot, projectIdOf, createSampleIssues } from './service.js';
 import { receiptStatus } from './engine/receipt.js';
@@ -8,6 +9,12 @@ const resolver = new Resolver();
 resolver.define('view', async ({ context }) => {
   const key = context.extension.issue.key;
   return viewIssue(key, 'user');
+});
+
+resolver.define('previewEdit', async ({ context, payload }) => {
+  const snapshot = await loadSnapshot(context.extension.issue.key, 'user');
+  const receipt = await getStoredReceipt(snapshot.id);
+  return previewEdit(snapshot, receipt, payload);
 });
 
 resolver.define('runAudit', async ({ context }) => {

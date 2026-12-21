@@ -6,6 +6,8 @@ import ForgeReconciler, {
   Code,
   DynamicTable,
   Heading,
+  Textfield,
+  Label,
   Inline,
   Link,
   Lozenge,
@@ -76,6 +78,8 @@ const App = () => {
   const [busy, setBusy] = useState('loading');
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [simulation, setSimulation] = useState(null);
   const [samples, setSamples] = useState(null);
 
   const makeSamples = async () => {
@@ -89,7 +93,26 @@ const App = () => {
     setBusy(null);
   };
 
+  const resetPreview = () => {
+    setDraft(null);
+    setSimulation(null);
+    setError(null);
+  };
+
+  const preview = async () => {
+    setBusy('preview');
+    setError(null);
+    try {
+      setSimulation(await invoke('previewEdit', { ...draft, base: data.receipt.receiptHash }));
+    } catch (e) {
+      setError(e.message || 'Refresh the issue and try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const call = async (name, label) => {
+    resetPreview();
     setBusy(label);
     setError(null);
     try {
@@ -116,6 +139,7 @@ const App = () => {
 
   const { result, receipt, receiptStatus, history } = data;
   const live = result.verdict;
+  const canPreview = live === 'PASS' && receiptStatus === 'valid' && receipt?.verdict === 'PASS';
   const rows = result.criteria.map((c) => ({
     key: c.id,
     cells: [
@@ -128,6 +152,15 @@ const App = () => {
               <Lozenge appearance={STATUS_LOZENGE[c.status].appearance}>{STATUS_LOZENGE[c.status].label}</Lozenge>
             </Inline>
             <Text>{c.text}</Text>
+            {canPreview && !c.evidence.some(e => e.source === 'criterion') && c.text.length <= 240 && (
+              <Inline>
+                <Button appearance="link" isDisabled={!!busy} onClick={() => {
+                  resetPreview();
+                  setNotice(null);
+                  setDraft({ id: c.id, text: c.text });
+                }}>Preview edit to {c.id}</Button>
+              </Inline>
+            )}
           </Stack>
         ),
       },
@@ -161,6 +194,36 @@ const App = () => {
             {(result.changes || []).slice(0, 8).map((line, i) => <Text key={i}>{line}</Text>)}
             {result.changes?.length > 8 && <Text>{result.changes.length - 8} more changes. Review the table below.</Text>}
             {!result.changes?.length && <Text>The issue context changed. Check comments, open work and linked issues before recording another audit.</Text>}
+          </Stack>
+        </SectionMessage>
+      )}
+      {draft && !simulation && (
+        <SectionMessage appearance="information" title="Would this change still pass?">
+          <Stack space="space.100">
+            <Label labelFor="draftAC">Proposed wording for {draft.id}</Label>
+            <Textfield id="draftAC" name="draftAC" value={draft.text} isDisabled={!!busy}
+              onChange={event => setDraft({ ...draft, text: event.target.value })} />
+            <Text>Preview only. No changes to Jira or the saved receipt.</Text>
+            {error && <Text>{error}</Text>}
+            <ButtonGroup>
+              <Button appearance="primary" isDisabled={!!busy || !draft.text.trim() || draft.text.length > 240}
+                onClick={preview}>{busy === 'preview' ? 'Checking...' : 'Check impact'}</Button>
+              <Button isDisabled={!!busy} onClick={resetPreview}>Cancel</Button>
+            </ButtonGroup>
+          </Stack>
+        </SectionMessage>
+      )}
+      {simulation && (
+        <SectionMessage appearance={simulation.verdict === 'HOLD' ? 'warning' : 'success'}
+          title={'Preview · ' + simulation.id + ' edit would ' + simulation.verdict + ' · ' + simulation.proven + '/' + simulation.total + ' proven'}>
+          <Stack space="space.100">
+            <Text><Strong>Current</Strong> · {simulation.before}</Text>
+            <Text><Strong>Proposed</Strong> · {simulation.after}</Text>
+            <Text>{simulation.carried
+              ? 'The linked evidence covers the previous wording. After editing, review it and add a new comment with ' + simulation.id + ' and a link.'
+              : simulation.problems.join('. ') || 'Review the evidence before applying any changes.'}</Text>
+            <Text>Preview only. Jira and the saved receipt are unchanged.</Text>
+            <Inline><Button onClick={resetPreview}>Close preview</Button></Inline>
           </Stack>
         </SectionMessage>
       )}
@@ -226,7 +289,7 @@ const App = () => {
       )}
 
       {notice && <SectionMessage appearance="success">{notice}</SectionMessage>}
-      {error && <SectionMessage appearance="error">{error}</SectionMessage>}
+      {error && !draft && <SectionMessage appearance="error">{error}</SectionMessage>}
 
       <ButtonGroup>
         <Button appearance="primary" isDisabled={!!busy} onClick={() => call('runAudit', 'audit')}>
