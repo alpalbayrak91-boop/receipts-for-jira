@@ -1,6 +1,6 @@
 import { previewEdit } from './engine/preview.js';
 import Resolver from '@forge/resolver';
-import { runAudit, viewIssue, checkGate, postMissingEvidenceComment, resolveIssueKey, compact, getStoredReceipt, loadSnapshot, projectIdOf, createSampleIssues } from './service.js';
+import { runAudit, receiptSummary, viewIssue, checkGate, postMissingEvidenceComment, resolveIssueKey, compact, getStoredReceipt, loadSnapshot, projectIdOf, createSampleIssues } from './service.js';
 import { receiptStatus } from './engine/receipt.js';
 
 // ---------- Issue panel resolver ----------
@@ -79,6 +79,10 @@ export async function getReceiptAction(payload) {
     const status = receiptStatus(receipt, snapshot);
     log('get-receipt', payload, { status });
     if (!receipt) return { issueKey: key, status: 'none', message: 'No receipt yet. Run audit-issue first.' };
+    if (status !== 'valid') {
+      return { issueKey: key, status, receipt: receiptSummary(receipt),
+        message: 'Receipt details are unavailable for this view. Review the current work item and audit it again.' };
+    }
     return { issueKey: key, status, receipt };
   } catch (e) {
     log('get-receipt', payload, { error: String(e.message || e) });

@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { extractLinks, mediaInfo, adfToText, extractAcceptanceCriteria, segments, linksInText } from './adf.js';
 
-export const ENGINE_VERSION = '1.2.0';
+export const ENGINE_VERSION = '1.2.1';
 
 // Paths, fragments and query strings are evidence addresses, never instructions.
 const withoutUrls = (value) => (value || '').replace(/https?:\/\/[^\s<>"']+/giu, ' ');
@@ -116,6 +116,25 @@ function isDoneCategory(cat) {
   return (cat || '').toLowerCase() === 'done';
 }
 
+// The hidden index is private to the storage adapter. Its keys contain no
+// raw URLs, filenames, comment text or Jira object IDs.
+export function originDigest(issueId, key) {
+  return createHash('sha256').update(JSON.stringify([String(issueId), key])).digest('hex');
+}
+
+export function hiddenOrigins(issueId, previous, current, hidden) {
+  const absent = new Map(hidden);
+  const visible = new Set(current.map(([key]) => key));
+  for (const [key, age] of previous || []) {
+    if (!visible.has(key)) absent.set(originDigest(issueId, key), age);
+  }
+  for (const key of visible) {
+    if (!absent.size) break;
+    absent.delete(originDigest(issueId, key));
+  }
+  return [...absent].sort(([a],[b]) => a.localeCompare(b));
+}
+
 const BLOCKING_LINK_RE = /(blocked by|depends on|is caused by|requires)/i;
 
 /**
@@ -123,7 +142,7 @@ const BLOCKING_LINK_RE = /(blocked by|depends on|is caused by|requires)/i;
  * @param {object} snapshot normalized issue snapshot (see snapshot.js)
  * @returns {object} result with verdict PASS or HOLD
  */
-export function audit(snapshot, previous = null) {
+export function audit(snapshot, previous = null, hidden = new Map()) {
   const s = snapshot || {};
   const comments = (s.comments || []).filter((c) => !c.fromApp);
   const remoteLinks = s.remoteLinks || [];
@@ -264,6 +283,14 @@ export function audit(snapshot, previous = null) {
   for (const c of criteria) for (const e of c.evidence) {
     keysFor(e).forEach(key => sources.add(key));
     if (e.kind === 'link' || e.kind === 'remote-link') sources.add(urlKey(e.ref));
+  }
+  // Source identities can disappear temporarily (e.g. restricted comments).
+  // Only restore ages for sources that this viewer can actually see.
+  for (const key of sources) {
+    if (!known.has(key) && hidden.size) {
+      const firstSeen = hidden.get(originDigest(s.id, key));
+      if (firstSeen !== undefined) known.set(key, firstSeen);
+    }
   }
   const origins = [...sources].sort().map(key => [key, known.get(key) || revision]);
   const changes = [];

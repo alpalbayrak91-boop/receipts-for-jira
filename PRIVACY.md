@@ -13,6 +13,10 @@ To audit a work item, the app reads, with the permissions of the person (or agen
 - When a user presses "Create sample work items", a note that the samples were created in that project, with their keys and titles, so they are never created twice.
 - The latest receipt records the Jira object IDs of comments, attachments and remote links present at audit time, including unmatched sources. It also stores task and media identifiers, linked issue keys, hashes of URLs and the review numbers at which visible sources first appeared. These help identify evidence that predates a new requirement. The app does not intentionally collect user account IDs. Criterion text, linked URLs and excerpts of findings may themselves contain personal information. Only include material appropriate for the work item.
 
+- For a source missing from a later review, a private per-item index stores a digest of the item and source identity and its first recorded review number. No text or raw identifiers are copied into this index. These digests are pseudonymous. An entry remains until that source is seen again or stored app data is removed. Panel and agent responses exclude the index.
+- A temporary writer key contains a random identifier. Normal completion releases it. Its configured expiry is five minutes.
+- The panel receives only the saved receipt summary along with the live review. The agent read tool returns details only when the stored receipt matches the caller’s current snapshot.
+
 ## What the app writes to Jira
 - The issue property above.
 - A comment listing missing evidence, only when a user presses "Comment missing evidence" or asks the Rovo agent to post it.

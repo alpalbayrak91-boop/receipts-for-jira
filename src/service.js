@@ -1,9 +1,10 @@
 // Jira + storage glue. Everything that talks to the network lives here;
 // the engine in ./engine stays pure and testable.
 
+import { randomUUID } from 'node:crypto';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
-import { audit } from './engine/audit.js';
+import { audit, hiddenOrigins } from './engine/audit.js';
 import { toSnapshot } from './engine/snapshot.js';
 import { buildReceipt, receiptStatus, verifyReceipt, gate } from './engine/receipt.js';
 import { createSamples, SAMPLE_LABEL } from './samples.js';
@@ -58,6 +59,7 @@ export async function loadSnapshot(issueKey, as = 'user') {
 }
 
 const latestKey = (issueId) => `receipt-latest-${issueId}`;
+const hiddenKey = (issueId) => `receipt-hidden-${issueId}`;
 const historyKey = (issueId) => `receipt-history-${issueId}`;
 
 /** The stored receipt lives in app storage, which users cannot edit. */
@@ -69,26 +71,87 @@ export async function getHistory(issueId) {
   return (await kvs.get(historyKey(issueId))) || [];
 }
 
+// Tie the writer to Jira's stable ID, including when a project key was renamed.
+// This only runs in synchronous Forge resolvers. The recovery TTL outlives
+// their invocation limit. Never reuse an earlier snapshot after acquiring.
+const writerKey = (issueId) => `receipt-writer-${issueId}`;
+
+async function withWriter(issueId, work) {
+  const key = writerKey(issueId);
+  const owner = randomUUID();
+  try {
+    await kvs.set(key, owner, {
+      keyPolicy: 'FAIL_IF_EXISTS',
+      ttl: { unit: 'MINUTES', value: 5 },
+    });
+  } catch {
+    // Includes storage unavailability. Never proceed on uncertain ownership.
+    throw new Error('Cannot start a review right now. Another review may be saving. Refresh and retry.');
+  }
+  try {
+    return await work();
+  } finally {
+    try {
+      if ((await kvs.get(key)) === owner) await kvs.delete(key);
+    } catch {
+      // A missed release expires automatically. Do not retry a committed write.
+      console.warn('Review lock cleanup skipped. Expiry will release it.');
+    }
+  }
+}
+
+async function evaluateCurrent(issueKey, as, expectedId, includeHistory = false, retried = false) {
+  const snapshot = await loadSnapshot(issueKey, as);
+  if (expectedId !== undefined && snapshot.id !== expectedId) {
+    throw new Error('The work item changed during review. Reopen it and try again.');
+  }
+  const receipt = await getStoredReceipt(snapshot.id);
+  const prior = verifyReceipt(receipt) ? receipt : null;
+  const hidden = new Map((await kvs.get(hiddenKey(snapshot.id))) || []);
+  const history = includeHistory ? await getHistory(snapshot.id) : null;
+  if (expectedId === undefined) {
+    // Writers commit the receipt, ages and history together. Independent
+    // reads can straddle that commit. Check the version on both sides.
+    const current = await getStoredReceipt(snapshot.id);
+    if (current?.receiptHash !== receipt?.receiptHash) {
+      if (retried) throw new Error('Review changed twice while loading. Refresh and retry.');
+      return evaluateCurrent(issueKey, as, undefined, includeHistory, true);
+    }
+  }
+  const result = audit(snapshot, prior, hidden);
+  const review = { snapshot, result, receipt, receiptStatus: receiptStatus(receipt, snapshot) };
+  if (includeHistory) review.history = history;
+  if (expectedId !== undefined) {
+    review.absent = hiddenOrigins(snapshot.id, prior?.origins, result.origins, hidden);
+  }
+  return review;
+}
+
 /** Audit and (optionally) record a new receipt. */
 export async function runAudit(issueKey, { record = true, as = 'user', via = 'panel' } = {}) {
-  const snapshot = await loadSnapshot(issueKey, as);
-  const previous = await getStoredReceipt(snapshot.id);
-  const result = audit(snapshot, verifyReceipt(previous) ? previous : null);
-  let receipt = previous;
-  if (record) {
-    receipt = buildReceipt(result, snapshot, {
+  if (!record) return evaluateCurrent(issueKey, as);
+  // Only resolve the ID and check caller access here. Read the actual audit
+  // inputs again inside the critical section, after any earlier writer.
+  const identity = await getJson(as, route`/rest/api/3/issue/${issueKey}?fields=summary`);
+  if (!/^\d+$/.test(String(identity?.id))) throw new Error('Jira returned no stable work item ID.');
+  const id = String(identity.id);
+  return withWriter(id, async () => {
+    const { snapshot, result, receipt: previous, absent } = await evaluateCurrent(issueKey, as, id);
+    const receipt = buildReceipt(result, snapshot, {
       generatedAt: new Date().toISOString(),
-      // No account ids or other personal data are stored in receipts.
       generatedBy: as === 'app' ? 'app' : 'user',
       via,
-      prevHash: previous ? previous.receiptHash : null,
+      prevHash: previous?.receiptHash || null,
     });
-    await kvs.set(latestKey(snapshot.id), receipt);
-    const history = await getHistory(snapshot.id);
+    const history = await getHistory(id);
     history.unshift({ hash: receipt.receiptHash, verdict: receipt.verdict, at: receipt.generatedAt, via });
-    await kvs.set(historyKey(snapshot.id), history.slice(0, HISTORY_MAX));
-    // Public mirror on the issue, readable by other tools and JQL.
-    await requester('app').requestJira(route`/rest/api/3/issue/${issueKey}/properties/${PROPERTY_KEY}`, {
+    await kvs.transact()
+      .set(latestKey(id), receipt)
+      .set(historyKey(id), history.slice(0, HISTORY_MAX))
+      .set(hiddenKey(id), absent)
+      .execute();
+    // The property is a convenience mirror only. The gate reads Forge storage.
+    await requester('app').requestJira(route`/rest/api/3/issue/${id}/properties/${PROPERTY_KEY}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -100,15 +163,23 @@ export async function runAudit(issueKey, { record = true, as = 'user', via = 'pa
         criteria: result.counts.criteria,
       }),
     });
-  }
-  return { snapshot, result, receipt, receiptStatus: receiptStatus(receipt, snapshot) };
+    return { snapshot, result, receipt, receiptStatus: receiptStatus(receipt, snapshot) };
+  });
+}
+
+// Never return old comment excerpts or evidence links to a viewer whose
+// current Jira snapshot differs from the one used to create the receipt.
+export function receiptSummary(receipt) {
+  if (!receipt || !verifyReceipt(receipt)) return null;
+  const { receiptHash, verdict, generatedAt, via } = receipt;
+  return { receiptHash, verdict, generatedAt, via };
 }
 
 /** Read-only view: live audit + stored receipt status, nothing written. */
 export async function viewIssue(issueKey, as = 'user') {
-  const { snapshot, result, receipt, receiptStatus: status } = await runAudit(issueKey, { record: false, as });
-  const history = await getHistory(snapshot.id);
-  return { issueKey: snapshot.key, summary: snapshot.summary, status: snapshot.status, result, receipt, receiptStatus: status, history: history.slice(0, 10) };
+  const { snapshot, result, receipt, history, receiptStatus: status } =
+    await evaluateCurrent(issueKey, as, undefined, true);
+  return { issueKey: snapshot.key, summary: snapshot.summary, status: snapshot.status, result, receipt: receiptSummary(receipt), receiptStatus: status, history: history.slice(0, 10) };
 }
 
 /** Workflow gate: allow only a current, untampered PASS receipt. */
@@ -120,9 +191,7 @@ export async function checkGate(issueKey) {
 
 /** Post a comment that lists what is missing. Written by the app. */
 export async function postMissingEvidenceComment(issueKey, as = 'user') {
-  const snapshot = await loadSnapshot(issueKey, as); // permission check as the caller
-  const previous = await getStoredReceipt(snapshot.id);
-  const result = audit(snapshot, verifyReceipt(previous) ? previous : null);
+  const { result } = await evaluateCurrent(issueKey, as);
   const blockers = result.findings.filter((f) => f.severity === 'blocker');
   if (blockers.length === 0) return { posted: false, message: 'Nothing is missing: the audit passes.' };
   const text = (s) => ({ type: 'text', text: s });

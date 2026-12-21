@@ -83,7 +83,13 @@ A receipt is canonical JSON (sorted keys) with:
 - `prevHash`: the hash of the previous receipt for that work item (a simple chain);
 - `receiptHash`: SHA-256 of all of the above.
 
-Receipts are stored in Forge app storage (users cannot edit it) and mirrored as the `receipts-for-jira` issue property. Statuses: `valid`, `stale` (content changed since the audit), `tampered` (hash mismatch), `none`. No account IDs or personal data are stored.
+Receipts are stored in Forge app storage (users cannot edit it) and mirrored as the `receipts-for-jira` issue property. Statuses: `valid`, `stale` (content changed since the audit), `tampered` (hash mismatch), `none`. The app stores no separate reviewer account ID. Text and URLs in evidence can contain personal data. See [the data policy](PRIVACY.md).
+
+### Concurrent reviews and restricted comments
+
+Every recording starts by resolving the work item ID as the caller. A conditional Forge storage write reserves that work item for the current review. The app reloads Jira inside the reservation. A concurrent caller gets a retry message and does not issue a receipt. The reservation is released after the write, with a five-minute expiry for interrupted requests. An expired key may take longer to clear. The latest receipt, its history and the private source age index are saved in one transaction. The Jira issue property is a separate mirror. The workflow rule reads the Forge record.
+
+A previously observed source can disappear from a reviewer's view. The app remembers its original review number using a digest of its identity. If the source returns after a requirement changed, it stays old. A new review comment gets a new identity. A reader whose snapshot differs from the saved one sees a stale receipt summary without the saved URLs or findings. The live panel still evaluates the current visible content. This cannot date an assertion that was never present in a recorded review.
 
 ## Full setup (judges and testers)
 
