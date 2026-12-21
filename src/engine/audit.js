@@ -4,7 +4,7 @@
 
 import { adfToText, extractAcceptanceCriteria, extractLinks, extractLinkLabels, countMedia, segments, linksInText } from './adf.js';
 
-export const ENGINE_VERSION = '1.1.0';
+export const ENGINE_VERSION = '1.1.1';
 
 const STOP = new Set(
   'a an and are as at be by can for from has have in is it its of on or that the this to was were will with should must when then user users able not no all any each every via into than also only'.split(' '),
@@ -13,9 +13,11 @@ const STOP = new Set(
 /** Lowercase content words used for overlap matching. */
 export function tokens(text) {
   return (text || '')
+    .normalize('NFC')
     .toLowerCase()
+    .replace(/i\u0307/g, 'i')
     .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .split(' ')
     .filter((t) => t.length > 2 && !STOP.has(t));
 }
@@ -23,7 +25,7 @@ export function tokens(text) {
 /** References like AC1, AC-2, AC #3, "criterion 4". Returns a Set of numbers. */
 export function acRefs(text) {
   const refs = new Set();
-  const re = /\b(?:AC|criterion|criteria)\s*[-#:]?\s*(\d{1,3})\b/gi;
+  const re = /(?:^|[^\p{L}\p{M}\p{N}_])(?:AC|criterion|criteria|kr[iİ]ter)\s*[-#:]?\s*(\d{1,3})(?![\p{L}\p{M}\p{N}_])/giu;
   let m;
   while ((m = re.exec(text || '')) !== null) refs.add(Number(m[1]));
   return refs;
@@ -235,8 +237,12 @@ export function audit(snapshot, previous = null) {
   const norm = (v) => String(v ?? '').trim().replace(/\s+/gu, ' ');
   const signature = (e) => JSON.stringify([e.kind, e.source, e.ref, e.sourceId || '']);
   const seen = new Set(previous?.sourceKeys || []);
+  const oldInline = new Set((previous?.criteria || []).flatMap(c => c.evidence
+    .filter(e => e.source === 'criterion' && e.kind === 'link')
+    .map(e => e.ref)));
   const legacy = previous && !previous.sourceKeys;
   const seenBefore = (e) => {
+    if (e.source === 'criterion' && e.kind === 'link') return oldInline.has(e.ref);
     if (e.source.startsWith('comment ')) return seen.has(e.source);
     if (e.sourceId) return seen.has(e.kind + ' ' + e.sourceId);
     return false;

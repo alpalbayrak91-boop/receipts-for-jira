@@ -102,3 +102,28 @@ test('removing the sole remote link summary invalidates an earlier pass',()=>{
  assert.equal(audit(x).verdict,'HOLD');
  assert.equal(gate(rc,x).status,'stale');
 });
+test('a copied inline link cannot silently qualify a new criterion',()=>{
+ const url='https://example.org/shared';
+ const firstWithUrl=first+' '+url;
+ const old=sample([firstWithUrl],[]);
+ const next=sample([firstWithUrl,second+' '+url],[]);
+ const rc=buildReceipt(audit(old),old);
+ assert.equal(rc.verdict,'PASS');
+ const result=audit(next,rc);
+ assert.equal(result.verdict,'HOLD');
+ assert.equal(result.criteria[0].status,'proven');
+ assert.equal(result.criteria[1].status,'incomplete');
+ assert.equal(audit(next,buildReceipt(result,next)).verdict,'HOLD');
+ next.comments=[note(77,'AC2 '+url)];
+ assert.equal(audit(next,rc).verdict,'PASS');
+});
+test('a Turkish criterion reference cannot leak into a neighboring text match',()=>{
+ const x=sample(['Dosya indirilebilir','İşlem geçmişi değişmesin'],[note(1,'KRİTER 1 İşlem geçmişi değişmesin https://example.org/a')]);
+ const a=audit(x);
+ assert.deepEqual(a.criteria.map(c=>c.status),['proven','missing']);
+});
+test('Unicode words stay intact and embedded references are ignored',async()=>{
+ const {tokens,acRefs}=await import('../src/engine/audit.js');
+ assert.deepEqual(tokens('İşlem geçmişi değişmesin'),['işlem','geçmişi','değişmesin']);
+ assert.deepEqual([...acRefs('çaAC2 AC1ş Kriter 3 AC4')],[3,4]);
+});
